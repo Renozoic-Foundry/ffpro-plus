@@ -13,7 +13,7 @@ Python 3.
 > [Safety](#safety). Games played on a patched card are not reported to Insider Connected: see
 > [Insider Connected](#insider-connected).
 
-**Status: 0.2.0, in testing.** It has been developed and tested on one machine. Please report what you find.
+**Status: 0.2.1, in testing.** It has been developed and tested on one machine. Please report what you find.
 
 ## What it does
 
@@ -70,7 +70,10 @@ switched off later (see [Settings](#settings)).
 Power the machine off and take out its SD card. Reading **your own** card keeps your settings, audits and high scores,
 which live on the card. (Stern's downloadable 1.05.0 image works too, but starts with factory settings.)
 
-- **Windows 11:** Win32 Disk Imager: choose a file name ending in `.img`, pick the card's drive, and press **Read**.
+- **Windows 11:** Win32 Disk Imager: in the **Image File** box, choose a folder and a file name ending in `.img`.
+  Pick the card's drive, tick **Read Only Allocated Partitions**, and press **Read** (never **Write** here). Note
+  the path in the Image File box: the patcher asks for it. Without the tick, a card bigger than 16 GB is read whole.
+  That works, but the image is the card's full size, and the patcher copies only Stern's 15.5 GB of it anyway.
 - **macOS:** `diskutil list` to find the card (for example `/dev/disk4`), then
   `sudo dd if=/dev/rdisk4 of=foo-pro-1.05.img bs=4m` (use **your** disk number: the wrong one reads the wrong disk).
 - **Linux:** `lsblk` to find the card (for example `/dev/sdb`), then
@@ -86,7 +89,11 @@ Download this project (the green **Code** button, then **Download ZIP**, or a re
 | Windows | `py ffpro_plus.py` |
 | macOS / Linux | `python3 ffpro_plus.py` |
 
-It asks for your image, which parts to install, and a name for the new image. Or give it everything at once:
+It asks for your image first: the file you saved in step 1 (in Win32 Disk Imager, the path in the **Image File**
+box). The easiest way to give it is to drag the file from File Explorer or Finder onto the terminal window and press
+Enter. It then checks the image and makes sure there's room for the new one (about 15.5 GB, beside your image unless
+you choose another folder), before asking which parts to install and what to call the new image. Or give it
+everything at once:
 
 ```
 python3 ffpro_plus.py check foo-pro-1.05.img
@@ -154,6 +161,19 @@ so going back to a stock card leaves your settings, audits and high scores as th
 
 Put your original card back. Or make a stock copy of a patched image:
 `python3 ffpro_plus.py unpatch foo-pro-1.05-plus.img foo-pro-1.05-stock.img`.
+
+## Updating to a new release
+
+The patcher won't patch an image that's already patched. To move a card you've been playing to a new release
+without losing its settings, audits and high scores:
+
+1. Read the patched card in your machine to an image (step 1).
+2. Make a stock copy of that image with the **new** release's patcher:
+   `python3 ffpro_plus.py unpatch my-card.img my-card-stock.img`.
+3. Patch the stock copy (step 2) and write it to a card (step 3).
+
+Unpatching and patching change only the system partition, so everything else on the card carries over, including
+this project's own settings in `/dump`.
 
 ## Safety
 

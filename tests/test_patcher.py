@@ -120,6 +120,62 @@ class PortableCardTest(unittest.TestCase):
         with self.assertRaises(ffpro_plus.Refused):
             ffpro_plus.run_change(self.card, self.card, "patch")
 
+    def test_unused_card_space_is_not_copied(self):
+        """A card bigger than Stern's layout, read whole: the new image stops at the last partition's end."""
+        big = os.path.join(self.d, "big.img")
+        shutil.copy(self.card, big)
+        with open(big, "ab") as f:
+            f.write(b"\xa5" * (3 << 20))                # what a bigger card holds after the partitions
+        out = os.path.join(self.d, "plus.img")
+        self.assertEqual(ffpro_plus.run_change(big, out, "patch"), 0)
+        self.assertEqual(os.path.getsize(out), os.path.getsize(self.card))
+        self.check_patched(out, True, True)
+        same_outside(self, self.card, out, self.p2)
+        with open(out + ".ffpro-plus.json", encoding="utf-8") as r:
+            rec = __import__("json").load(r)
+        self.assertEqual((rec["input_bytes"], rec["copied_bytes"]),
+                         (os.path.getsize(big), os.path.getsize(self.card)))
+
+    def test_refuses_an_image_cut_short(self):
+        short = os.path.join(self.d, "short.img")
+        shutil.copy(self.card, short)
+        os.truncate(short, os.path.getsize(self.card) - (1 << 20))
+        with self.assertRaisesRegex(ffpro_plus.Refused, "not read completely"):
+            ffpro_plus.run_change(short, os.path.join(self.d, "x.img"), "patch")
+        self.assertFalse(os.path.exists(os.path.join(self.d, "x.img")))
+
+    def run_interactive(self, answers, free=None):
+        """Run the patcher's questions with these answers; `free` stands in for the free-space reading."""
+        import builtins
+        answers, said = list(answers), []
+        real_input, real_free, real_say = builtins.input, ffpro_plus.shutil_free, ffpro_plus.say
+        builtins.input = lambda prompt="": (said.append(prompt), answers.pop(0))[1]
+        ffpro_plus.say = lambda *a: said.append(" ".join(str(x) for x in a))
+        if free:
+            ffpro_plus.shutil_free = free
+        try:
+            rc = ffpro_plus.interactive()
+        finally:
+            builtins.input, ffpro_plus.shutil_free, ffpro_plus.say = real_input, real_free, real_say
+        self.assertEqual(answers, [], "not every answer was asked for")
+        return rc, "\n".join(said)
+
+    def test_interactive_helps_find_the_image_and_takes_a_quoted_path(self):
+        rc, text = self.run_interactive([os.path.join(self.d, "nope.img"), f'"{self.card}"', "", "n", ""])
+        self.assertEqual(rc, 0)
+        self.assertIn('"Image File" box', text)
+        self.assertIn("No file at", text)
+        self.check_patched(os.path.join(self.d, "card-ffpro-plus.raw"), True, False)
+
+    def test_interactive_checks_space_before_any_other_question(self):
+        other = os.path.join(self.d, "roomy")
+        os.mkdir(other)
+        free = lambda path: (10 << 30) if os.path.abspath(path) == os.path.abspath(other) else 1
+        rc, text = self.run_interactive([self.card, other, "", "", ""], free)
+        self.assertEqual(rc, 0)
+        self.assertLess(text.index("Not enough room"), text.index("Install the Overdrive post"))
+        self.check_patched(os.path.join(other, "card-ffpro-plus.raw"), True, True)
+
 
 @unittest.skipUnless(TOOLS, "needs mke2fs, e2fsck, debugfs and sfdisk (Linux)")
 class PatcherTest(unittest.TestCase):

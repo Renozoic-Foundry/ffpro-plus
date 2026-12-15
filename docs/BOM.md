@@ -30,8 +30,8 @@ colour doesn't change how it works, but matching Stern's colours makes the machi
 | Part | Qty | Price | Where | Notes |
 |---|---|---|---|---|
 | .156" Trifurcon crimp terminals | 4 | $0.19 each ✓ | [Pinball Life](https://www.pinballlife.com/156-trifurcon-crimp-terminals.html) | For 18–20 AWG stranded wire. Three go into empty positions of the driver boards' white .156" connectors: node 8 CN7-2 (post return), node 9 CN8-4 (magnet 48 V) and node 9 CN8-5 (magnet return). The fourth is a spare. Buy extras if you're new to crimping: they're cheap. |
-| .093" crimp sockets (14–20 AWG) | 2 | | [wirebot.xyz](https://wirebot.xyz/products/0-093-crimp-socket?variant=42353013653750) | Buy extras if you're new to crimping. |
-| .093" connector receptacle, 3-position | 1 | | [wirebot.xyz](https://wirebot.xyz/products/093-connector-receptacle?variant=42438150390006) | |
+| .093" crimp sockets (14–20 AWG) | 2 | | [wirebot.xyz](https://wirebot.xyz/products/0-093-crimp-socket?variant=42353013653750) | For the magnet connector (next row). Buy extras if you're new to crimping. |
+| .093" connector receptacle, 3-position | 1 | | [wirebot.xyz](https://wirebot.xyz/products/093-connector-receptacle?variant=42438150390006) | The mating half for the magnet's own lead, which ends in a 3-position .093" connector with 2 pins. Crimp the two sockets onto the new GRY/BRN and BRN/RED wires and fit them in the positions that line up with the magnet's pins. The third position stays empty. |
 | Tap splice for 18 AWG wire | 1 | about $8 for the kit | [Harbor Freight 50-piece assortment](https://www.harborfreight.com/tap-splice-assortment-50-piece-70194.html) | Only for the post's 48 V tap ([method 1 in HARDWARE.md](HARDWARE.md#post-power)). One red splice from the kit. Check that the package rates it for 18 AWG and well over 48 V. |
 
 ## Tools and supplies

@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ext2fs import S_IFLNK, S_IFMT, S_IFREG, Ext, ExtError  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 RELEASE_TIME = 1797120000          # file times written onto the card (fixed, so a patch is reproducible)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -104,6 +104,12 @@ class Card:
         self.f = open(path, "rb")
         self.size = os.path.getsize(path)
         self.parts = partitions(self.f)
+        # Everything the card uses ends with its last partition. A card bigger than Stern's layout (a 32 GB card
+        # read whole, say) has unused space after that, which is not copied: the new image ends here.
+        self.end = max((off + ln for _, off, ln in self.parts), default=0)
+        if self.end > self.size:
+            raise Refused(f"this image is shorter than its own partition table says ({self.size / 1e9:.2f} GB of "
+                          f"{self.end / 1e9:.2f} GB): it was not read completely. Read the card again.")
         self.system = self.game = None
         for num, off, ln in self.parts:
             if off + ln > self.size:
@@ -238,17 +244,16 @@ def verify_unpatch(fs: Ext) -> None:
 
 
 # ---- copying --------------------------------------------------------------------------------------------------
-def copy_image(src: str, dst: str, skip: tuple[int, int]) -> tuple[str, list]:
-    """Copy src to dst. Returns the sha256 of src and the sha256 of each region of it outside `skip` (the
-    partition about to change), to compare the copy with afterwards."""
-    total = os.path.getsize(src)
+def copy_image(src: str, dst: str, skip: tuple[int, int], total: int) -> tuple[str, list]:
+    """Copy the first `total` bytes of src (up to the end of its last partition) to dst. Returns their sha256 and
+    the sha256 of each region outside `skip` (the partition about to change), to compare the copy with afterwards."""
     whole = hashlib.sha256()
     regions = [(0, skip[0]), (skip[0] + skip[1], total)]
     region_h = [hashlib.sha256(), hashlib.sha256()]
     done, t0, last = 0, time.time(), 0.0
     with open(src, "rb") as i, open(dst, "xb") as o:
-        while True:
-            b = i.read(CHUNK)
+        while done < total:
+            b = i.read(min(CHUNK, total - done))
             if not b:
                 break
             whole.update(b)
@@ -267,7 +272,7 @@ def copy_image(src: str, dst: str, skip: tuple[int, int]) -> tuple[str, list]:
         os.fsync(o.fileno())
     print(f"\r  copied {total / 1e9:.2f} GB in {time.time() - t0:.0f} s{' ' * 30}", flush=True)
     if done != total:
-        raise Refused("the image changed size while it was copied")
+        raise Refused("the image got shorter while it was copied")
     return whole.hexdigest(), [(a, z, h.hexdigest()) for (a, z), h in zip(regions, region_h)]
 
 
@@ -307,6 +312,8 @@ def cmd_check(path: str) -> int:
     st = card.state()
     say(f"{path}\n  game: {card.game_name}\n  system partition: p{card.system[0]}  game partition: p{card.game[0]}")
     say(f"  state: {st}")
+    say(f"  size: {card.size / 1e9:.2f} GB; the partitions end at {card.end / 1e9:.2f} GB, so a new image is "
+        f"{card.end / 1e9:.2f} GB" + (" (the rest is unused card space)" if card.end < card.size else ""))
     if st == "patched":
         s = read_settings(card.sysfs())
         say(f"  installed: post {'yes' if s.get('post') == '1' else 'no'}, "
@@ -338,16 +345,18 @@ def run_change(src: str, dst: str, what: str, post: bool = True, magnet: bool = 
     apply_patch(fs, lib, post, magnet) if what == "patch" else apply_unpatch(fs)
     if fs.check_counts():
         raise Refused("rehearsal: the free counts did not add up")
-    system = card.system
+    system, end, size = card.system, card.end, card.size
     card.close()
     say(f"{card.game_name}: {what} rehearsed in memory, {len(fs.dirty)} blocks of p{system[0]} to change")
 
-    free = shutil_free(os.path.dirname(os.path.abspath(dst)))
-    if free is not None and free < os.path.getsize(src) + (64 << 20):
-        raise Refused(f"not enough free space for the copy ({free / 1e9:.1f} GB free, "
-                      f"{os.path.getsize(src) / 1e9:.1f} GB needed)")
+    ok, line = space_check(end, dst)
+    if not ok:
+        raise Refused(line)
     say(f"copying {src}\n     -> {dst}")
-    src_sha, regions = copy_image(src, dst, (system[1], system[2]))
+    if end < size:
+        say(f"  (up to the end of the card's last partition: {end / 1e9:.2f} of {size / 1e9:.2f} GB. The rest is "
+            "unused card space.)")
+    src_sha, regions = copy_image(src, dst, (system[1], system[2]), end)
     try:
         with open(dst, "r+b") as f:
             fs = Ext(f, system[1], writable=True)
@@ -378,7 +387,8 @@ def run_change(src: str, dst: str, what: str, post: bool = True, magnet: bool = 
         raise
     out_sha = file_sha256(dst)
     report = {"tool": f"ffpro-plus {VERSION}", "action": what, "game": card.game_name,
-              "input": os.path.basename(src), "input_sha256": src_sha, "output": os.path.basename(dst),
+              "input": os.path.basename(src), "input_bytes": size, "copied_bytes": end,
+              "input_sha256": src_sha, "output": os.path.basename(dst),
               "output_sha256": out_sha, "system_partition": system[0],
               "installed": {"post": post, "magnet": magnet} if what == "patch" else None,
               "library_sha256": lib_sha}
@@ -399,6 +409,20 @@ def shutil_free(path: str):
         return None
 
 
+def space_check(need: int, dst: str) -> tuple[bool, str]:
+    """Is there room for a new image of `need` bytes at dst? Returns (ok, a line saying so)."""
+    folder = os.path.dirname(os.path.abspath(dst))
+    if not os.path.isdir(folder):
+        return False, f"the folder {folder} does not exist"
+    free = shutil_free(folder)
+    if free is None:
+        return True, f"the new image needs {need / 1e9:.1f} GB (free space in {folder} could not be read)"
+    if free < need + (64 << 20):
+        return False, (f"not enough room in {folder}: the new image needs {need / 1e9:.1f} GB and there are "
+                       f"{free / 1e9:.1f} GB free. Free some space there, or put the new image on another drive.")
+    return True, f"the new image needs {need / 1e9:.1f} GB; {folder} has {free / 1e9:.1f} GB free"
+
+
 def yes_no(v: str) -> bool:
     v = v.strip().lower()
     if v in ("y", "yes", "1", "on", "true"):
@@ -412,27 +436,85 @@ def ask(prompt: str) -> str:
     return input(prompt).strip().strip('"').strip("'")
 
 
+IMAGE_HELP = """\
+Where is your card image? It is the file you saved in step 1 of the README:
+  - Win32 Disk Imager (Windows): the path in its "Image File" box.
+  - dd (macOS / Linux): the path after of= in the command you ran.
+  - Any other program: the folder and file name you chose when you saved the image.
+Tip: drag the file from File Explorer or Finder onto this window to paste its path, then press Enter.
+     On Windows you can also right-click the file, choose "Copy as path", and paste it here.
+"""
+
+
+def ask_image() -> str | None:
+    """Ask for the image until the path names a file; None if the user gives up (Enter alone)."""
+    while True:
+        p = os.path.expanduser(ask("Path of your card image (.img or .raw): "))
+        if not p:
+            return None
+        if not os.path.exists(p) and "\\ " in p:        # a file dropped on the macOS Terminal: "My\ Card.img"
+            p = p.replace("\\ ", " ")
+        if os.path.isfile(p):
+            return p
+        say(f"  No file at {p}. Check the path and try again, or press Enter alone to stop.")
+
+
+def ask_output(default: str, need: int) -> str | None:
+    """Ask for the new image's name until it is new and its folder has room (Enter alone takes the default)."""
+    while True:
+        name = os.path.expanduser(ask(f"Name for the new image [{default}]: ")) or default
+        if os.path.exists(name):
+            say(f"  {name} exists already: choose another name (nothing is overwritten).")
+            continue
+        ok, line = space_check(need, name)
+        if ok:
+            return name
+        say("  " + line)
+
+
 def interactive() -> int:
     say(f"ffpro-plus {VERSION}: Premium/LE post and magnet code for a Foo Fighters Pro 1.05.0 card image.\n"
         "Your image is only read; a new, patched image is written beside it.\n")
-    src = ask("Path of your Foo Fighters Pro 1.05.0 card image (.raw or .img): ")
+    say(IMAGE_HELP)
+    src = ask_image()
+    if src is None:
+        return 1
     card = identify(src)
-    st = card.state()
+    st, end, size = card.state(), card.end, card.size
     card.close()
     say(f"  {card.game_name}, {st}")
+    if st not in ("stock", "patched"):
+        raise Refused(f"this image can't be patched: {st}")
+    if end < size:
+        say(f"  The card's partitions end at {end / 1e9:.2f} GB. The {(size - end) / 1e9:.2f} GB after them is unused "
+            "card space and is not copied.")
+
+    # Room for the new image, before any other question. Default: beside the input image.
+    base, ext = os.path.splitext(src)
+    dst = f"{base}{'-stock' if st == 'patched' else '-ffpro-plus'}{ext or '.img'}"
+    ok, line = space_check(end, dst)
+    say("  " + line[0].upper() + line[1:] + ".")
+    while not ok:
+        folder = os.path.expanduser(ask("Folder for the new image, on a drive with room (Enter alone to stop): "))
+        if not folder:
+            return 1
+        dst = os.path.join(folder, os.path.basename(dst))
+        ok, line = space_check(end, dst)
+        say("  " + line[0].upper() + line[1:] + ".")
+    say("")
+
     if st == "patched":
         if ask("This image is patched already. Make a stock copy of it (unpatch)? [y/N] ").lower() not in ("y", "yes"):
             return 1
-        dst = ask("Name for the new stock image: ")
-        return run_change(src, dst, "unpatch")
+        dst = ask_output(dst, end)
+        return 1 if dst is None else run_change(src, dst, "unpatch")
     post = ask("Install the Overdrive post (left outlane up-post) code? [Y/n] ").lower() not in ("n", "no")
     magnet = ask("Install the Overlord magnet code? [Y/n] ").lower() not in ("n", "no")
     if not (post or magnet):
         say("Nothing chosen: nothing to do.")
         return 1
-    base, ext = os.path.splitext(src)
-    dst = ask(f"Name for the new image [{base}-ffpro-plus{ext or '.raw'}]: ") or f"{base}-ffpro-plus{ext or '.raw'}"
-    return run_change(src, dst, "patch", post, magnet)
+    dst = ask_output(dst, end)
+    return 1 if dst is None else run_change(src, dst, "patch", post, magnet)
 
 
 def main(argv: list[str]) -> int:
@@ -467,6 +549,6 @@ if __name__ == "__main__":
     except (Refused, ExtError, FileNotFoundError) as e:
         print(f"\nStopped: {e}", file=sys.stderr)
         sys.exit(2)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         print("\nStopped.", file=sys.stderr)
         sys.exit(130)
