@@ -164,6 +164,14 @@ on Windows). The build is reproducible: the same compiler version gives the same
 To build it and run the tests (patcher tests on any OS; filesystem and qemu safety tests on Linux or WSL), see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Thanks
+
+Thanks to David Vanderburgh's [Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor)
+(PAD). Its Foo Fighters Pro 1.05 port data confirmed the game build and many of the addresses this project uses, its
+Spike 2 emulator is where the library was tested before it went near a real machine, and its mode runtime inspired
+the designs of the hooks, the coil limits and the Insider Connected block. ffpro-plus is a separate project and does
+not need PAD to run.
+
 ## License
 
 MIT; see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md).
