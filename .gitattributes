@@ -1,0 +1,8 @@
+# Text files keep Unix line endings on every OS (build.sh must run under sh).
+* text=auto eol=lf
+
+# Built and packed files are never changed by git.
+*.so binary
+*.gz binary
+*.img binary
+*.raw binary
