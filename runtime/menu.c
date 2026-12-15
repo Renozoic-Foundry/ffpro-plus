@@ -6,12 +6,14 @@
  * Pro's own last adjustment (252): 253 and up, only for the parts the patcher installed, in this order:
  *     post installed:   DISABLE OUTLANE UP POST, OVERDRIVE COMPENSATION BALL SAVE TIME, OVERDRIVE COMP. BALL SAVE IN MBALL
  *     magnet installed: DISABLE OVERLORD MAGNET
+ *     either installed: STOCK PRO MODE (AFTER RESTART), ours alone (the LE has no such setting). Its value is kept at
+ *                       once but read only at start-up (main.c), so a session is never part stock, part modified.
  *
  * How the game keeps its adjustments (read from the Pro 1.05.0 program): a fixed table of 44-byte records, one per
  * adjustment number, a count, and the values in its non-volatile memory, saved to the card as a map keyed by each
  * caption. If that table or its count changed, the game would rebuild and migrate the operator's whole map at the next
  * start, and a mistake there stops the game at boot. So this file changes NONE of it: not the table, not either copy
- * of the count, not the read-only data, not the non-volatile values. Our four records, captions and values live in
+ * of the count, not the read-only data, not the non-volatile values. Our records, captions and values live in
  * this library, our numbers stay outside the game's count, and the values are kept in our own small file
  * (SETTINGS_PATH, the same "name value" lines main.c reads at start). Everything in the game that walks all its
  * adjustments (the map it saves, its validity check, its reports) never sees ours, so nothing of the operator's is
@@ -51,17 +53,19 @@ struct adj_record {                     /* the game's 44-byte adjustment record 
 };
 typedef char record_is_44_bytes[sizeof(struct adj_record) == 44 ? 1 : -1];
 
-enum row_kind { ROW_POST_OFF, ROW_COMP_SECS, ROW_COMP_MBALL, ROW_MAGNET_OFF };
-#define MAX_ROWS 4u
+enum row_kind { ROW_POST_OFF, ROW_COMP_SECS, ROW_COMP_MBALL, ROW_MAGNET_OFF, ROW_STOCK };
+#define MAX_ROWS 5u
 
 #define CAP_POST "DISABLE OUTLANE UP POST"
 #define CAP_SECS "OVERDRIVE COMPENSATION BALL SAVE TIME"
 #define CAP_MBALL "OVERDRIVE COMP. BALL SAVE IN MBALL"
 #define CAP_MAGNET "DISABLE OVERLORD MAGNET"
+#define CAP_STOCK "STOCK PRO MODE (AFTER RESTART)"
 static const char *const langs_post[6] = { CAP_POST, CAP_POST, CAP_POST, CAP_POST, CAP_POST, 0 };
 static const char *const langs_secs[6] = { CAP_SECS, CAP_SECS, CAP_SECS, CAP_SECS, CAP_SECS, 0 };
 static const char *const langs_mball[6] = { CAP_MBALL, CAP_MBALL, CAP_MBALL, CAP_MBALL, CAP_MBALL, 0 };
 static const char *const langs_magnet[6] = { CAP_MAGNET, CAP_MAGNET, CAP_MAGNET, CAP_MAGNET, CAP_MAGNET, 0 };
+static const char *const langs_stock[6] = { CAP_STOCK, CAP_STOCK, CAP_STOCK, CAP_STOCK, CAP_STOCK, 0 };
 static const char no_help[] = "";
 
 static struct { u32 value; u32 check; } live[MAX_ROWS] __attribute__((aligned(8)));
@@ -87,6 +91,7 @@ static void apply(u32 i)
     case ROW_COMP_SECS: set.comp_secs = v; break;
     case ROW_COMP_MBALL: set.comp_mball = v; break;
     case ROW_MAGNET_OFF: set.magnet_on = !v; break;
+    case ROW_STOCK: set.stock = v; break;              /* kept for the next start-up; this one keeps stock_running */
     }
 }
 
@@ -103,12 +108,15 @@ static u32 put(char *out, u32 cap, const char *f, ...)
 static void persist(const char *why)
 {
     char buf[160];
-    u32 n = put(buf, sizeof buf, "post_on %u\nmagnet_on %u\ncomp_secs %u\ncomp_mball %u\n", set.post_on ? 1u : 0u,
-                set.magnet_on ? 1u : 0u, set.comp_secs, set.comp_mball ? 1u : 0u);
+    u32 n = put(buf, sizeof buf, "post_on %u\nmagnet_on %u\ncomp_secs %u\ncomp_mball %u\nstock %u\n",
+                set.post_on ? 1u : 0u, set.magnet_on ? 1u : 0u, set.comp_secs, set.comp_mball ? 1u : 0u,
+                set.stock ? 1u : 0u);
     int ok = write_file_atomic(SETTINGS_PATH, buf, n);
-    say("menu: %s: post %s, magnet %s, compensation ball save %u s%s; %s %s", why, set.post_on ? "on" : "OFF",
-        set.magnet_on ? "on" : "OFF", set.comp_secs, set.comp_mball ? " (in multiball too)" : "",
-        ok ? "kept in" : "COULD NOT WRITE", SETTINGS_PATH);
+    say("menu: %s: post %s, magnet %s, compensation ball save %u s%s, stock Pro mode %s%s; %s %s", why,
+        set.post_on ? "on" : "OFF", set.magnet_on ? "on" : "OFF", set.comp_secs,
+        set.comp_mball ? " (in multiball too)" : "", set.stock ? "ON" : "off",
+        set.stock != set.stock_running ? " (from the next start-up)" : "", ok ? "kept in" : "COULD NOT WRITE",
+        SETTINGS_PATH);
 }
 
 /* ---- the hooks --------------------------------------------------------------------------------------------------- */
@@ -209,6 +217,7 @@ void menu_install(void)
     }
     if (set.magnet_installed) add_row(ROW_MAGNET_OFF, CAP_MAGNET, langs_magnet, 1, ADJ_TYPE_YES_NO, !set.magnet_on);
     if (!rows) return;
+    add_row(ROW_STOCK, CAP_STOCK, langs_stock, 1, ADJ_TYPE_YES_NO, set.stock);
     for (i = FEATURE_FIRST; i <= FEATURE_LAST; i++) feature_list[n++] = (u16)i;
     for (i = 0; i < rows; i++) feature_list[n++] = (u16)(ADJ_COUNT + i);
     feature_list[n] = 0;

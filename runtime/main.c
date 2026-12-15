@@ -3,10 +3,14 @@
  * Loaded into the game process only (the patched start-up script sets LD_PRELOAD on the game's command). Even so it
  * first proves it is in Foo Fighters Pro 1.05.0: the running program's GNU build id must be the one in game.h. In any
  * other process or build it does nothing at all, not even open its log.
+ *
+ * STOCK PRO MODE (a service menu row) is read once, here at start-up. When it is on, only the service menu is hooked,
+ * and the game plays and reports to Insider Connected as a stock Pro. A change to the row takes effect at the next
+ * start-up, so a session is either all stock or all modified, and a modified game is never reported.
  * SPDX-License-Identifier: MIT */
 #include "ffpro.h"
 
-struct settings set = { 0, 0, 1, 1, 0, 0 };            /* the LE's factory values: post on, magnet on, 0 s, no */
+struct settings set = { 0, 0, 1, 1, 0, 0, 0, 0 };      /* the LE's factory values: post on, magnet on, 0 s, no; not stock */
 static u32 ticks;
 static int was_in_game;
 
@@ -58,6 +62,7 @@ static void read_settings(const char *path, int installed)
         else if (!installed && (v = str_word(p, "magnet_on "))) to = &set.magnet_on;
         else if (!installed && (v = str_word(p, "comp_secs "))) to = &set.comp_secs;
         else if (!installed && (v = str_word(p, "comp_mball "))) to = &set.comp_mball;
+        else if (!installed && (v = str_word(p, "stock "))) to = &set.stock;
         if (to) {
             for (; *v >= '0' && *v <= '9'; v++) x = x * 10u + (u32)(*v - '0');
             *to = x;
@@ -66,6 +71,7 @@ static void read_settings(const char *path, int installed)
         if (*p) p++;
     }
     if (set.comp_secs > 15) set.comp_secs = 15;
+    set.stock = set.stock ? 1u : 0u;
 }
 
 /* ---- the game's periodic service and its events ---------------------------------------------------------------- */
@@ -73,7 +79,8 @@ static int tick_veto(u32 *regs)
 {
     int now_in;
     (void)regs;
-    if (!ticks++) coils_check();                       /* the game's tables exist by its first service */
+    if (set.stock_running) { ticks++; return 0; }      /* stock mode: only counted (the menu's reset needs to know) */
+    if (!ticks++) coils_check();                      /* the game's tables exist by its first service */
     now_in = in_game();
     if (!now_in && was_in_game) {                      /* attract, a tilt, the end of the game */
         coils_all_off("not in a game");
@@ -104,10 +111,22 @@ __attribute__((constructor)) static void ffpro_start(void)
     say("ffpro-plus %s in %s", VERSION, GAME_NAME);
     read_settings(CFG_PATH, 1);
     read_settings(SETTINGS_PATH, 0);
-    say("installed: post %s, magnet %s; settings: post %s, magnet %s, compensation ball save %u s%s",
+    say("installed: post %s, magnet %s; settings: post %s, magnet %s, compensation ball save %u s%s, stock Pro mode %s",
         set.post_installed ? "yes" : "no", set.magnet_installed ? "yes" : "no", set.post_on ? "on" : "OFF",
-        set.magnet_on ? "on" : "OFF", set.comp_secs, set.comp_mball ? " (in multiball too)" : "");
+        set.magnet_on ? "on" : "OFF", set.comp_secs, set.comp_mball ? " (in multiball too)" : "",
+        set.stock ? "ON" : "off");
     if (!set.post_installed && !set.magnet_installed) { say("nothing installed: nothing hooked"); return; }
+    set.stock_running = set.stock;
+    if (set.stock_running) {
+        /* STOCK PRO MODE, read once here: the whole session is stock, so no game is ever part modified. Only what
+         * the service menu needs is hooked, so the operator can switch back: no Insider gate, no post, no magnet. */
+        say("STOCK PRO MODE: the post and magnet code and the Insider Connected block are not installed; the game "
+            "plays and reports as a stock Pro; only the service menu rows are hooked");
+        say("tick: %s", hook_veto(SITE_TICK, tick_veto, 0) ? "counted only"
+                                                           : "NOT HOOKED (RESET FACTORY SETTINGS will not reset our rows)");
+        menu_install();
+        return;
+    }
     if (!insider_install()) { say("insider: the gate could not be installed: NOTHING is hooked, the game runs stock"); return; }
     say("insider: game sessions, high scores, game events and the achievement query are kept off Insider Connected");
     if (!hook_veto(SITE_TICK, tick_veto, 0)) { say("tick: NOT HOOKED: nothing else is hooked either"); return; }

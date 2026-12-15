@@ -10,9 +10,10 @@ Python 3.
 > **Not made, approved or supported by Stern Pinball, Inc.** "Stern", "Foo Fighters" and related names belong to their
 > owners and are used here only to say what this works with. This project contains none of Stern's code, artwork,
 > sound or text, and decrypts nothing. You need your own copy of the game code. Use it at your own risk: see
-> [Safety](#safety).
+> [Safety](#safety). Games played on a patched card are not reported to Insider Connected: see
+> [Insider Connected](#insider-connected).
 
-**Status: 0.1.0, in testing.** It has been developed and tested on one machine. Please report what you find.
+**Status: 0.2.0, in testing.** It has been developed and tested on one machine. Please report what you find.
 
 ## What it does
 
@@ -30,10 +31,27 @@ With the parts fitted and this installed, the Pro behaves the way Stern's Premiu
 You choose at install time whether to install the post code, the magnet code, or both. Each installed part can also be
 switched off later (see [Settings](#settings)).
 
-**Insider Connected.** Because a patched Pro is not a stock Pro, the patched game does not send game sessions, scores,
-high scores, game events or the achievement query to Stern's Insider Connected, so it stays off Stern's leaderboards
-and earns no Insider achievements. Login and the rest of Insider Connected work as before. A stock card brings it all
-back.
+## Insider Connected
+
+> **Games played on a patched card are not reported to Stern's Insider Connected.**
+>
+> A Pro with the LE's post and magnet can save balls that a stock Pro cannot, so its games are not fair Pro games.
+> To keep them off Stern's leaderboards, ffpro-plus deliberately holds back the game's score reports. While a patched
+> card is in the machine:
+>
+> - **Not sent:** game sessions (players and scores), high scores and game events. Games played on the patched card
+>   don't appear on Insider Connected leaderboards or player profiles.
+> - **Not earned:** Insider achievements. The game's request for the achievement list is not sent, so the game has
+>   nothing to award.
+> - **Unchanged:** everything else. The machine stays connected, players can still log in, and the machine still keeps
+>   its own high-score table and audits.
+>
+> The block can't be switched off on its own: whenever the post or magnet code runs, the block runs too. If it can't
+> be installed, the library hooks nothing at all and the game runs as stock. Stern isn't blocking anything here: the
+> block is this project's choice, and it follows the practice of the Pinball Asset Decryptor.
+>
+> To use Insider Connected fully again, set **STOCK PRO MODE** to YES in the service menu and restart the machine
+> (see [Settings](#settings)), put a stock card back in, or [unpatch](#undo) your image.
 
 ## What you need
 
@@ -106,7 +124,7 @@ What is installed is chosen when you patch. To change it, patch your original im
 
 Each installed part can be switched off on the machine, like on the Premium/LE. Open the service menu:
 **Adjustments → Feature Adjustments**, then press **Minus** once to wrap to the end of the list. The new rows follow
-the Pro's own rows (with both parts installed, Feature Adjustments #93 to #96):
+the Pro's own rows (with both parts installed, Feature Adjustments #93 to #97):
 
 | Row | Values | Factory | Shown when |
 |---|---|---|---|
@@ -114,12 +132,18 @@ the Pro's own rows (with both parts installed, Feature Adjustments #93 to #96):
 | OVERDRIVE COMPENSATION BALL SAVE TIME | NO BALL SAVES, 0:01 to 0:15 | NO BALL SAVES | the post code is installed |
 | OVERDRIVE COMP. BALL SAVE IN MBALL | NO / YES | NO | the post code is installed |
 | DISABLE OVERLORD MAGNET | NO / YES | NO | the magnet code is installed |
+| STOCK PRO MODE (AFTER RESTART) | NO / YES | NO | always |
 
 - With the post switched off, an Overdrive save at the left outlane is the Pro's own save, as on a stock Pro.
 - With the magnet switched off, the Overlord plays as on a stock Pro.
 - The compensation ball save starts when the post comes up and ends at the recovery shot. In multiball it is given
   only when the MBALL row is YES. NO BALL SAVES is the LE's factory setting.
-- Changes apply at once and are kept across power cycles.
+- **STOCK PRO MODE** makes the machine a stock Pro again without changing cards. After a restart with it set to YES,
+  the library installs none of its game changes: no post, no magnet and no Insider Connected block. The game plays
+  and reports to Insider Connected as a stock Pro, including the request for the achievement list. Only these rows
+  stay, so you can set it back to NO. The change takes effect at the next power-on, never in the middle of a session,
+  so no game is ever partly modified.
+- Other changes apply at once. All of them are kept across power cycles.
 - **Utilities → Resets → RESET FACTORY SETTINGS** sets these rows back to their factory values too. The difficulty
   presets (Install Easy, Medium, ...) leave them alone.
 

@@ -115,14 +115,17 @@ class RuntimeSafetyTest(unittest.TestCase):
                        check=True, capture_output=True)
         return out
 
-    def run_stand_in(self, program, sites=()):
-        """Run under qemu with a guest root that has /dump and the installed settings. Returns (changed words,
-        the library's log text)."""
+    def run_stand_in(self, program, sites=(), settings=None):
+        """Run under qemu with a guest root that has /dump and the installed settings (and the operator's settings
+        file, if given). Returns (changed words, the library's log text)."""
         root = tempfile.mkdtemp(dir=self.d)
         os.symlink(os.path.join(ARM_ROOT, "lib"), os.path.join(root, "lib"))
         os.makedirs(os.path.join(root, "dump"))
         log = os.path.join(root, "dump/ffpro-plus.log")
         open(log, "w").close()                         # qemu -L sends a path to the guest root only if it exists
+        if settings is not None:
+            with open(os.path.join(root, "dump/ffpro-plus.settings"), "w") as f:
+                f.write(settings)
         os.makedirs(os.path.join(root, "usr/local/ffpro-plus"))
         with open(os.path.join(root, "usr/local/ffpro-plus/ffpro-plus.cfg"), "w") as f:
             f.write("post 1\nmagnet 1\n")
@@ -178,6 +181,31 @@ class RuntimeSafetyTest(unittest.TestCase):
             self.assertEqual(first, LDR_PC)
         self.assertIn("kept off Insider Connected", log)
         self.assertIn("tick: NOT HOOKED", log)
+
+    # Sites of the Insider gate, the tick, the post and the magnet, all made to pass the library's checks.
+    MODE_SITES = ("AGENT_HEADER", "AGENT_BEGIN", "TICK", "GETTER", "SHOW_START")
+
+    def changed_sites(self, changed):
+        starts = {self.sites[n][0]: n for n in self.MODE_SITES}
+        return sorted(starts[a] for a, _, new in changed if a in starts and new == LDR_PC)
+
+    def test_stock_mode_hooks_no_insider_gate_post_or_magnet(self):
+        """STOCK PRO MODE: with every site passing, only the tick is hooked (it is counted, for the menu's reset)."""
+        changed, log = self.run_stand_in(self.game, [self.site(n) for n in self.MODE_SITES],
+                                         "post_on 1\nmagnet_on 1\ncomp_secs 0\ncomp_mball 0\nstock 1\n")
+        self.assertEqual(self.changed_sites(changed), ["TICK"], log)
+        self.assertEqual(len(changed), 2, log)         # the tick's two words, nothing else
+        self.assertIn("STOCK PRO MODE", log)
+        self.assertIn("stock Pro mode ON", log)
+        self.assertNotIn("kept off Insider Connected", log)
+
+    def test_stock_mode_off_hooks_them(self):
+        """The control for the stock test: the same sites with stock mode off are all hooked."""
+        changed, log = self.run_stand_in(self.game, [self.site(n) for n in self.MODE_SITES],
+                                         "post_on 1\nmagnet_on 1\ncomp_secs 0\ncomp_mball 0\nstock 0\n")
+        self.assertEqual(self.changed_sites(changed), sorted(self.MODE_SITES), log)
+        self.assertIn("kept off Insider Connected", log)
+        self.assertNotIn("STOCK PRO MODE", log)
 
 
 if __name__ == "__main__":

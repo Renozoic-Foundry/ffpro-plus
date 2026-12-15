@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ext2fs import S_IFLNK, S_IFMT, S_IFREG, Ext, ExtError  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 RELEASE_TIME = 1797120000          # file times written onto the card (fixed, so a patch is reproducible)
 
 HERE = os.path.dirname(os.path.abspath(__file__))

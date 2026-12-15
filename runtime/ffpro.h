@@ -5,7 +5,7 @@
 #include "hook.h"
 #include "game.h"
 
-#define VERSION "0.1.0"
+#define VERSION "0.2.0"
 #define CFG_PATH "/usr/local/ffpro-plus/ffpro-plus.cfg"      /* what the patcher installed (read-only on a machine) */
 #define SETTINGS_PATH "/dump/ffpro-plus.settings"            /* the operator's values (the service menu writes it) */
 #define LOG_PATH "/dump/ffpro-plus.log"
@@ -14,6 +14,8 @@ struct settings {
     u32 post_installed, magnet_installed;   /* from the patcher */
     u32 post_on, magnet_on;                 /* the operator's (the LE's DISABLE ... settings, inverted) */
     u32 comp_secs, comp_mball;              /* the LE's OVERDRIVE COMPENSATION BALL SAVE TIME and IN MBALL */
+    u32 stock;                              /* STOCK PRO MODE as the operator last set it (takes effect at start-up) */
+    u32 stock_running;                      /* stock mode as this start-up read it: fixed until the next start-up */
 };
 extern struct settings set;
 

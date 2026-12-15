@@ -34,7 +34,9 @@ understand. The tests check its output with Linux's `e2fsck`.
 
 1. Reads the running program's GNU build id from `/proc/self/exe`. Unless it is Foo Fighters Pro 1.05.0's, it
    stops there, before even opening its log.
-2. Reads the installed parts and the operator's settings.
+2. Reads the installed parts and the operator's settings. If STOCK PRO MODE is on, it hooks only the service menu
+   routines and the tick counter, and stops: no Insider gate, no post, no magnet. This setting is read only here, at
+   start-up, so a session is either all stock or all modified.
 3. Hooks a few spots in the game's code. Each hook first checks a CRC-32 of the 8 bytes it replaces against the value
    recorded in `runtime/game.h`, then moves those two instructions into a trampoline and jumps there.
    - The game's periodic service gives the library a tick, and the game's event dispatch tells it about ball ends,
@@ -43,6 +45,8 @@ understand. The tests check its output with Linux's `e2fsck`.
    - The post: the Pro's left outlane handler, its outlanes-rule flipper and shot handlers.
    - The magnet: the light-show start (each of the LE's magnet moments goes with a show), two Overlord mechanism
      routines, three spots in the Overlord rule, and the "does process 0x135 exist" question the Overlord asks.
+   - The service menu: the game's adjustment lookup, value, factory value, set and reset routines and its Feature
+     Adjustments page, so the library's rows appear after the Pro's own (see `runtime/menu.c`).
 4. Drives node 8 output 8 and node 9 output 0 through the game's own node-bus fire routine, within the limits in the
    README.
 
