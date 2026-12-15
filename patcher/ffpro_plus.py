@@ -1,0 +1,472 @@
+#!/usr/bin/env python3
+"""ffpro-plus patcher: adds the Premium/LE Overdrive post and Overlord magnet code to a copy of a
+Stern Foo Fighters PRO 1.05.0 SD card image.
+
+    python3 ffpro_plus.py                                   (asks for everything)
+    python3 ffpro_plus.py check  IMAGE
+    python3 ffpro_plus.py patch  IMAGE OUTPUT [--post yes|no] [--magnet yes|no]
+    python3 ffpro_plus.py unpatch IMAGE OUTPUT
+
+What it changes, on the card's system partition only:
+  * adds /usr/local/ffpro-plus/ (the runtime library, its settings file, a note)
+  * makes /etc/init.d/game_monitor (a link to Stern's start-up script) a copy of that script, taken from YOUR
+    image, whose one line that starts the game also loads the library into the game.
+Nothing on the game partition, the settings (/data) or the logs (/dump) partitions changes, nothing is decrypted,
+and the input image is only read. `unpatch` puts the link back and removes the folder.
+
+Pure Python 3.8+ standard library: Windows, macOS and Linux alike.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ext2fs import S_IFLNK, S_IFMT, S_IFREG, Ext, ExtError  # noqa: E402
+
+VERSION = "0.1.0"
+RELEASE_TIME = 1797120000          # file times written onto the card (fixed, so a patch is reproducible)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PAYLOAD = os.environ.get("FFPRO_PLUS_PAYLOAD") or os.path.join(os.path.dirname(HERE), "payload")
+
+# The game programs this release knows, by the SHA-256 of /foo_fighters_pro/game on the game partition.
+KNOWN_GAMES = {
+    "a0c4df719036ea6173eb5f36a0454c90d022b349dfb77146892e940fa1f970b3": "Foo Fighters Pro 1.05.0",
+}
+GAME_FILE = "/foo_fighters_pro/game"
+MONITOR = "/etc/init.d/game_monitor"
+MONITOR_TARGET = "../../spk/packages/spike-2_7_0/etc/init.d/game_monitor"
+MONITOR_SCRIPT = "/spk/packages/spike-2_7_0/etc/init.d/game_monitor"
+STOCK_SCRIPT_SHA256 = {"a0e8d52cd7c5e97ceabd6585a587ede239893eb0496fa473a4aa55c1eef42f93"}
+GAME_LINE = b"\n\t$1\n"
+
+DIR = "/usr/local/ffpro-plus"
+LIB = DIR + "/ffpro-plus.so"
+CFG = DIR + "/ffpro-plus.cfg"
+NOTE = DIR + "/README.txt"
+MARK = b"# ffpro-plus:"
+
+CHUNK = 16 << 20
+
+
+class Refused(Exception):
+    pass
+
+
+def say(*a) -> None:
+    print(*a, flush=True)
+
+
+# ---- the image ------------------------------------------------------------------------------------------------
+def partitions(f) -> list[tuple[int, int, int]]:
+    """(number, byte offset, byte length) of every MBR partition, logical ones too."""
+    f.seek(0)
+    mbr = f.read(512)
+    if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa":
+        raise Refused("this file has no MBR partition table: is it a whole SD card image (.raw/.img)?")
+    out = []
+    for i in range(4):
+        e = mbr[446 + 16 * i:462 + 16 * i]
+        t, (start, n) = e[4], struct.unpack("<II", e[8:16])
+        if t == 0xEE:
+            raise Refused("this is a GPT disk, not a Spike 2 card image")
+        if t in (0x05, 0x0F, 0x85) and n:
+            ebr, num = start, 5
+            for _ in range(64):
+                f.seek(ebr * 512)
+                b = f.read(512)
+                if len(b) != 512 or b[510:512] != b"\x55\xaa":
+                    break
+                s1, n1 = struct.unpack("<II", b[454:462])
+                if n1:
+                    out.append((num, (ebr + s1) * 512, n1 * 512))
+                    num += 1
+                s2, n2 = struct.unpack("<II", b[470:478])
+                if not n2:
+                    break
+                ebr = start + s2
+        elif t and n:
+            out.append((i + 1, start * 512, n * 512))
+    return out
+
+
+class Card:
+    """The partitions of a Spike 2 image that matter here, opened read-only."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.f = open(path, "rb")
+        self.size = os.path.getsize(path)
+        self.parts = partitions(self.f)
+        self.system = self.game = None
+        for num, off, ln in self.parts:
+            if off + ln > self.size:
+                continue
+            try:
+                fs = Ext(self.f, off)
+            except ExtError:
+                continue
+            if self.game is None and fs.exists(GAME_FILE):
+                self.game = (num, off, ln)
+            elif self.system is None and fs.exists("/etc/init.d") and fs.exists(MONITOR_SCRIPT):
+                self.system = (num, off, ln)
+        if not self.game:
+            raise Refused(f"no game partition with {GAME_FILE}: not a Foo Fighters Pro card image")
+        if not self.system:
+            raise Refused("no Spike 2 system partition found in this image")
+
+    def close(self) -> None:
+        self.f.close()
+
+    def game_sha256(self) -> str:
+        fs = Ext(self.f, self.game[1])
+        return hashlib.sha256(fs.read_file(fs.inode(fs.lookup(GAME_FILE)))).hexdigest()
+
+    def sysfs(self) -> Ext:
+        return Ext(self.f, self.system[1])
+
+    def state(self) -> str:
+        """'stock', 'patched' or a reason it is neither."""
+        fs = self.sysfs()
+        raw = fs.inode(fs.lookup(MONITOR))
+        kind = fs.mode(raw) & S_IFMT
+        if kind == S_IFLNK:
+            tgt = fs.read_file(raw).decode("utf-8", "replace")
+            if tgt != MONITOR_TARGET:
+                return f"game_monitor links to {tgt!r}, not Stern's script"
+            if fs.exists(DIR):
+                return f"game_monitor is stock but {DIR} exists (a half-removed patch?)"
+            return "stock"
+        if kind == S_IFREG:
+            body = fs.read_file(raw)
+            if MARK in body:
+                return "patched"
+            return "game_monitor is a file of someone else's (another mod, or PAD): remove that first"
+        return "game_monitor is neither a link nor a file"
+
+
+def read_settings(fs: Ext) -> dict:
+    try:
+        text = fs.read_file(fs.inode(fs.lookup(CFG))).decode()
+    except (FileNotFoundError, ExtError):
+        return {}
+    out = {}
+    for line in text.splitlines():
+        k, _, v = line.partition(" ")
+        if k and not k.startswith("#"):
+            out[k] = v.strip()
+    return out
+
+
+# ---- what goes onto the card ----------------------------------------------------------------------------------
+def load_payload() -> tuple[bytes, str]:
+    with open(os.path.join(PAYLOAD, "manifest.json"), encoding="utf-8") as m:
+        man = json.load(m)
+    with open(os.path.join(PAYLOAD, man["library"]), "rb") as lf:
+        lib = lf.read()
+    got = hashlib.sha256(lib).hexdigest()
+    if got != man["sha256"]:
+        raise Refused(f"payload/{man['library']} does not match payload/manifest.json (sha256 {got}): "
+                      "re-download the release")
+    if lib[:4] != b"\x7fELF" or lib[18] != 40:
+        raise Refused("the payload library is not an ARM ELF file")
+    return lib, got
+
+
+def new_monitor(stock: bytes) -> bytes:
+    if hashlib.sha256(stock).hexdigest() not in STOCK_SCRIPT_SHA256 or stock.count(GAME_LINE) != 1:
+        raise Refused("Stern's start-up script on this card is not the one this release knows")
+    block = (b"\n\t# ffpro-plus: load the Premium/LE parts library into the game only (undo: ffpro_plus.py unpatch)\n"
+             b"\tif [ -f " + LIB.encode() + b" ]; then\n"
+             b"\t\tLD_PRELOAD=" + LIB.encode() + b" $1\n"
+             b"\telse\n"
+             b"\t\t$1\n"
+             b"\tfi\n")
+    return stock.replace(GAME_LINE, block)
+
+
+def settings_text(post: bool, magnet: bool) -> bytes:
+    return (f"# ffpro-plus {VERSION} settings, written by the patcher. 1 = installed, 0 = not.\n"
+            f"# A part that is installed can also be switched off in the game's service menu (see the README).\n"
+            f"post {int(post)}\n"
+            f"magnet {int(magnet)}\n").encode()
+
+
+NOTE_TEXT = ("ffpro-plus: Premium/LE Overdrive post and Overlord magnet code for a Foo Fighters Pro 1.05.0.\n"
+             "Not made, approved or supported by Stern Pinball. Source and instructions: see the project's README.\n"
+             "To make this card stock again: ffpro_plus.py unpatch, or write Stern's own image.\n").encode()
+
+
+def apply_patch(fs: Ext, lib: bytes, post: bool, magnet: bool) -> None:
+    stock = fs.read_file(fs.inode(fs.lookup(MONITOR_SCRIPT)))
+    script = new_monitor(stock)
+    fs.mkdir(DIR, RELEASE_TIME)
+    fs.write_file(LIB, lib, RELEASE_TIME, 0o644)
+    fs.write_file(CFG, settings_text(post, magnet), RELEASE_TIME, 0o644)
+    fs.write_file(NOTE, NOTE_TEXT, RELEASE_TIME, 0o644)
+    fs.replace_with_file(MONITOR, script, RELEASE_TIME, 0o755)
+
+
+def apply_unpatch(fs: Ext) -> None:
+    when = RELEASE_TIME
+    fs.replace_with_symlink(MONITOR, MONITOR_TARGET, when)
+    for p in (LIB, CFG, NOTE):
+        if fs.exists(p):
+            fs.remove(p, when)
+    fs.rmdir(DIR, when)
+
+
+def verify_patch(fs: Ext, lib: bytes, post: bool, magnet: bool) -> None:
+    def body(p):
+        return fs.read_file(fs.inode(fs.lookup(p)))
+    if body(LIB) != lib or body(CFG) != settings_text(post, magnet) or body(NOTE) != NOTE_TEXT:
+        raise Refused("a written file did not read back as written")
+    if MARK not in body(MONITOR) or fs.mode(fs.inode(fs.lookup(MONITOR))) & S_IFMT != S_IFREG:
+        raise Refused("the start-up script did not read back as written")
+
+
+def verify_unpatch(fs: Ext) -> None:
+    raw = fs.inode(fs.lookup(MONITOR))
+    if fs.mode(raw) & S_IFMT != S_IFLNK or fs.read_file(raw).decode() != MONITOR_TARGET or fs.exists(DIR):
+        raise Refused("the card did not read back as stock")
+
+
+# ---- copying --------------------------------------------------------------------------------------------------
+def copy_image(src: str, dst: str, skip: tuple[int, int]) -> tuple[str, list]:
+    """Copy src to dst. Returns the sha256 of src and the sha256 of each region of it outside `skip` (the
+    partition about to change), to compare the copy with afterwards."""
+    total = os.path.getsize(src)
+    whole = hashlib.sha256()
+    regions = [(0, skip[0]), (skip[0] + skip[1], total)]
+    region_h = [hashlib.sha256(), hashlib.sha256()]
+    done, t0, last = 0, time.time(), 0.0
+    with open(src, "rb") as i, open(dst, "xb") as o:
+        while True:
+            b = i.read(CHUNK)
+            if not b:
+                break
+            whole.update(b)
+            for (a, z), h in zip(regions, region_h):
+                lo, hi = max(a, done), min(z, done + len(b))
+                if lo < hi:
+                    h.update(b[lo - done:hi - done])
+            o.write(b)
+            done += len(b)
+            if time.time() - last > 2:
+                last = time.time()
+                rate = done / max(last - t0, 0.001) / 1e6
+                print(f"\r  copying: {done / 1e9:6.2f} of {total / 1e9:.2f} GB  ({rate:.0f} MB/s)  ", end="",
+                      flush=True)
+        o.flush()
+        os.fsync(o.fileno())
+    print(f"\r  copied {total / 1e9:.2f} GB in {time.time() - t0:.0f} s{' ' * 30}", flush=True)
+    if done != total:
+        raise Refused("the image changed size while it was copied")
+    return whole.hexdigest(), [(a, z, h.hexdigest()) for (a, z), h in zip(regions, region_h)]
+
+
+def hash_range(path: str, a: int, z: int) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        f.seek(a)
+        left = z - a
+        while left > 0:
+            b = f.read(min(CHUNK, left))
+            if not b:
+                break
+            h.update(b)
+            left -= len(b)
+    return h.hexdigest()
+
+
+def file_sha256(path: str) -> str:
+    return hash_range(path, 0, os.path.getsize(path))
+
+
+# ---- commands -------------------------------------------------------------------------------------------------
+def identify(path: str) -> Card:
+    card = Card(path)
+    sha = card.game_sha256()
+    game = KNOWN_GAMES.get(sha)
+    if not game:
+        card.close()
+        raise Refused(f"the game program on this card (sha256 {sha[:16]}...) is not Foo Fighters Pro 1.05.0. "
+                      "This release patches only that version. Update the machine to 1.05.0 first (Stern's image).")
+    card.game_name = game
+    return card
+
+
+def cmd_check(path: str) -> int:
+    card = identify(path)
+    st = card.state()
+    say(f"{path}\n  game: {card.game_name}\n  system partition: p{card.system[0]}  game partition: p{card.game[0]}")
+    say(f"  state: {st}")
+    if st == "patched":
+        s = read_settings(card.sysfs())
+        say(f"  installed: post {'yes' if s.get('post') == '1' else 'no'}, "
+            f"magnet {'yes' if s.get('magnet') == '1' else 'no'}")
+    card.sysfs()._check_writable()
+    say("  the system partition is one the patcher can write")
+    card.close()
+    return 0
+
+
+def run_change(src: str, dst: str, what: str, post: bool = True, magnet: bool = True, verify_copy: bool = True) -> int:
+    if os.path.abspath(src) == os.path.abspath(dst):
+        raise Refused("the output must be a new file (the input is never changed)")
+    if os.path.exists(dst):
+        raise Refused(f"{dst} exists already: choose a new name (nothing is overwritten)")
+    card = identify(src)
+    st = card.state()
+    want = "stock" if what == "patch" else "patched"
+    if st != want:
+        card.close()
+        raise Refused(f"this image is {st!r}; {what} needs a {want} image")
+    lib = lib_sha = None
+    if what == "patch":
+        lib, lib_sha = load_payload()
+    # a full rehearsal in memory on the input (opened read-only) before anything is written
+    fs = card.sysfs()
+    fs.writable = True
+    fs._check_writable()
+    apply_patch(fs, lib, post, magnet) if what == "patch" else apply_unpatch(fs)
+    if fs.check_counts():
+        raise Refused("rehearsal: the free counts did not add up")
+    system = card.system
+    card.close()
+    say(f"{card.game_name}: {what} rehearsed in memory, {len(fs.dirty)} blocks of p{system[0]} to change")
+
+    free = shutil_free(os.path.dirname(os.path.abspath(dst)))
+    if free is not None and free < os.path.getsize(src) + (64 << 20):
+        raise Refused(f"not enough free space for the copy ({free / 1e9:.1f} GB free, "
+                      f"{os.path.getsize(src) / 1e9:.1f} GB needed)")
+    say(f"copying {src}\n     -> {dst}")
+    src_sha, regions = copy_image(src, dst, (system[1], system[2]))
+    try:
+        with open(dst, "r+b") as f:
+            fs = Ext(f, system[1], writable=True)
+            apply_patch(fs, lib, post, magnet) if what == "patch" else apply_unpatch(fs)
+            bad = fs.check_counts()
+            if bad:
+                raise Refused("free counts did not add up: " + "; ".join(bad[:3]))
+            n = fs.commit()
+            os.fsync(f.fileno())
+        with open(dst, "rb") as f:
+            fs = Ext(f, system[1])
+            verify_patch(fs, lib, post, magnet) if what == "patch" else verify_unpatch(fs)
+            if fs.check_counts():
+                raise Refused("the written file system's counts do not add up")
+        say(f"  wrote {n} blocks of p{system[0]} and read them back")
+        if verify_copy:
+            say("  checking the copy against the input outside the system partition (re-reads the output)...")
+            for a, z, h in regions:
+                if hash_range(dst, a, z) != h:
+                    raise Refused(f"the copy differs from the input in bytes {a}..{z}: the PC's memory or disk "
+                                  "changed it. Delete the output and run again; if it repeats, test the PC's RAM.")
+    except BaseException:
+        say(f"FAILED: deleting the unfinished output {dst}")
+        try:
+            os.remove(dst)
+        except OSError:
+            pass
+        raise
+    out_sha = file_sha256(dst)
+    report = {"tool": f"ffpro-plus {VERSION}", "action": what, "game": card.game_name,
+              "input": os.path.basename(src), "input_sha256": src_sha, "output": os.path.basename(dst),
+              "output_sha256": out_sha, "system_partition": system[0],
+              "installed": {"post": post, "magnet": magnet} if what == "patch" else None,
+              "library_sha256": lib_sha}
+    with open(dst + ".ffpro-plus.json", "w", encoding="utf-8") as r:
+        json.dump(report, r, indent=2)
+    say(f"done: {dst}\n  sha256 {out_sha}\n  record: {dst}.ffpro-plus.json")
+    if what == "patch":
+        say("Write it to an SD card with Raspberry Pi Imager or balenaEtcher, keep your original card safe, and see "
+            "the README for the first-power-on checks.")
+    return 0
+
+
+def shutil_free(path: str):
+    try:
+        import shutil
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def yes_no(v: str) -> bool:
+    v = v.strip().lower()
+    if v in ("y", "yes", "1", "on", "true"):
+        return True
+    if v in ("n", "no", "0", "off", "false"):
+        return False
+    raise argparse.ArgumentTypeError("yes or no")
+
+
+def ask(prompt: str) -> str:
+    return input(prompt).strip().strip('"').strip("'")
+
+
+def interactive() -> int:
+    say(f"ffpro-plus {VERSION}: Premium/LE post and magnet code for a Foo Fighters Pro 1.05.0 card image.\n"
+        "Your image is only read; a new, patched image is written beside it.\n")
+    src = ask("Path of your Foo Fighters Pro 1.05.0 card image (.raw or .img): ")
+    card = identify(src)
+    st = card.state()
+    card.close()
+    say(f"  {card.game_name}, {st}")
+    if st == "patched":
+        if ask("This image is patched already. Make a stock copy of it (unpatch)? [y/N] ").lower() not in ("y", "yes"):
+            return 1
+        dst = ask("Name for the new stock image: ")
+        return run_change(src, dst, "unpatch")
+    post = ask("Install the Overdrive post (left outlane up-post) code? [Y/n] ").lower() not in ("n", "no")
+    magnet = ask("Install the Overlord magnet code? [Y/n] ").lower() not in ("n", "no")
+    if not (post or magnet):
+        say("Nothing chosen: nothing to do.")
+        return 1
+    base, ext = os.path.splitext(src)
+    dst = ask(f"Name for the new image [{base}-ffpro-plus{ext or '.raw'}]: ") or f"{base}-ffpro-plus{ext or '.raw'}"
+    return run_change(src, dst, "patch", post, magnet)
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        return interactive()
+    ap = argparse.ArgumentParser(prog="ffpro_plus.py", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check", help="say what an image is and whether it can be patched")
+    c.add_argument("image")
+    p = sub.add_parser("patch", help="write a patched copy of a stock 1.05.0 image")
+    p.add_argument("image")
+    p.add_argument("output")
+    p.add_argument("--post", type=yes_no, default=True, help="install the Overdrive post code (default yes)")
+    p.add_argument("--magnet", type=yes_no, default=True, help="install the Overlord magnet code (default yes)")
+    p.add_argument("--no-verify-copy", action="store_true", help="skip re-reading the copy (faster)")
+    u = sub.add_parser("unpatch", help="write a stock copy of a patched image")
+    u.add_argument("image")
+    u.add_argument("output")
+    a = ap.parse_args(argv)
+    if a.cmd == "check":
+        return cmd_check(a.image)
+    if a.cmd == "patch":
+        if not (a.post or a.magnet):
+            raise Refused("--post no and --magnet no: nothing to install")
+        return run_change(a.image, a.output, "patch", a.post, a.magnet, not a.no_verify_copy)
+    return run_change(a.image, a.output, "unpatch")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (Refused, ExtError, FileNotFoundError) as e:
+        print(f"\nStopped: {e}", file=sys.stderr)
+        sys.exit(2)
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+        sys.exit(130)

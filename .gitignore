@@ -1,0 +1,15 @@
+# never commit card images, game programs or anything read from a card
+*.raw
+*.img
+*.iso
+*.zip
+*.gz
+*.xz
+*.7z
+# the one exception: the synthetic test card (no Stern content; see tests/synthcard.py)
+!tests/data/synthetic-card.img.gz
+*.ffpro-plus.json
+/work/
+__pycache__/
+*.pyc
+payload/*.tmp
