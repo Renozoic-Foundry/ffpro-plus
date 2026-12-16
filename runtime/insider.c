@@ -1,6 +1,6 @@
 /* ffpro-plus runtime: keep a patched game's scores off Insider Connected.
  *
- * A Pro with the LE's post and magnet saves balls a stock Pro cannot, so its games are not stock Pro games. Like the
+ * On principle, games played on modified game code are not reported as stock games (on any patched card). Like the
  * Pinball Asset Decryptor's gate for modified cards (MIT; see THIRD_PARTY.md), this holds back the reports that would
  * put those games on Stern's leaderboards and achievements: the game session (start, update, end: players and
  * scores), the high-score table, the game-event stream, and the achievement list query (without the list the game

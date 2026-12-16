@@ -35,9 +35,10 @@ switched off later (see [Settings](#settings)).
 
 > **Games played on a patched card are not reported to Stern's Insider Connected.**
 >
-> A Pro with the LE's post and magnet can save balls that a stock Pro cannot, so its games are not fair Pro games.
-> To keep them off Stern's leaderboards, ffpro-plus deliberately holds back the game's score reports. While a patched
-> card is in the machine:
+> On principle, games played on modified game code shouldn't be reported as stock games. The point isn't an
+> advantage: the Pro's own Overdrive save is a sure thing, since it serves a new ball from the trough, while the post
+> can miss. It's that a patched card isn't running the game Stern shipped. So ffpro-plus deliberately holds back the
+> game's score reports. While a patched card is in the machine:
 >
 > - **Not sent:** game sessions (players and scores), high scores and game events. Games played on the patched card
 >   don't appear on Insider Connected leaderboards or player profiles.
