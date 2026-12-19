@@ -74,9 +74,20 @@ On Windows outside WSL, use `py -m unittest discover -s tests -v`. Tests whose t
 failed.
 
 **`tests/test_patcher.py`, `PortableCardTest`** (any OS, Python only) works on the committed synthetic card. It:
-- patches it with each choice of parts and reads the result back;
+- patches it with several choices of factory settings and reads the result back;
 - unpatches it and checks that everything outside the system partition is byte for byte the same;
 - checks the patcher refuses an unknown game, a card that is already patched, and an output that is the input.
+
+**`tests/test_gui.py`** (any OS with tkinter and a display) drives the Windows app (`gui/`), its window hidden, on the
+same card, with a file standing in for the SD card: every Guided path (stock, up to date, older version, not a card,
+reading a card, writing one), Advanced (patch, update, stock copy, Cancel), a declined or cancelled card write, and
+the cleanup (only the app's own images, two confirmations for a stock image).
+
+**`tests/test_sdcard.py`** (any OS) runs the card reader and writer (`patcher/sdcard.py`) on files standing in for
+cards: the write order (partition table blanked first, written last), stopping part way, a card that reads back
+wrong, a card too small, a card that reads differently twice. On Windows it also runs the unbuffered Windows I/O on
+temporary files and lists the disks, checking that the Windows disk is never offered. No test opens a disk: testing
+on real cards is done by hand, with spare cards.
 
 **`tests/test_patcher.py`, `PatcherTest`** (Linux) builds a fresh card and checks every result with `e2fsck`. It also
 tests the filesystem writer on large files, growing directories and removals.
@@ -95,6 +106,19 @@ A control test forges sites that pass the checks, to show that the test does see
 `tests/data/synthetic-card.img.gz` (about 40 KB; 36 MB unpacked) is built by `python3 tests/synthcard.py`, which
 needs `mke2fs`, `debugfs` and `sfdisk`. The build is repeatable: fixed UUIDs, hash seed, disk id and file times. Only
 rebuild it when the layout it models has to change, and say why in your pull request.
+
+## Building the Windows app
+
+`gui\build_exe.ps1` builds `gui\dist\ffpro-plus.exe` with PyInstaller and the Sun Valley theme (both pinned,
+installed into `gui\build\venv`) and Python 3.13 (whose Tk 8.6 PyInstaller packs cleanly). It then runs the exe's
+`--self-check`, which must report the library in `payload/manifest.json` and the theme. The exe isn't committed; it
+goes out with releases.
+
+The app's wording lives in `gui/words.py`: explanations and tooltips for pinball owners, not programmers. The user
+guide, `docs/USER-GUIDE.md`, shows every screen; its screenshots (`docs/images/app/`) were taken of the app running on
+the synthetic test card, with stand-in names (a `P:\Pinball` folder, a "Generic STORAGE DEVICE" card), so they hold
+nobody's paths or user name. Retake the ones a change affects, the same way, and keep personal details out of them. To run the
+app from the source tree: `py gui\ffpro_plus_gui.py` (`pip install sv-ttk` for the modern look).
 
 ## Testing beyond the unit tests
 
