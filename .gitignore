@@ -13,3 +13,5 @@
 __pycache__/
 *.pyc
 payload/*.tmp
+/gui/build/
+/gui/dist/
