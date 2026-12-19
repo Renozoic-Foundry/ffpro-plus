@@ -8,6 +8,8 @@
  *   only in a game (not attract, not tilted); powers 1..255; pulse 1..1000 ms; one command at most 5000 ms;
  *   per output at most 50 commands and at most 5000 ms on in any 10 s. Off at the end of every ball, a tilt and the
  *   end of the game. The post's command is 64 + 2000 ms, a magnet pulse at most 300 ms.
+ * The service menu's TEST FIRE rows (menu.c) are the one exception to "only in a game": coil_test fires only when NO
+ * game is being played, with the same powers, times and limits.
  * SPDX-License-Identifier: MIT */
 #include "ffpro.h"
 
@@ -62,11 +64,12 @@ int coil_spare(u32 node, u32 out)
     return o && o->spare;
 }
 
-static const char *refusal(struct out *o, u32 pp, u32 pms, u32 hp, u32 hms, u32 now)
+static const char *refusal(struct out *o, u32 pp, u32 pms, u32 hp, u32 hms, u32 now, int test)
 {
     u32 i, on = 0, recent = 0;
     if (!checked || !o || !o->spare) return "not a spare output here";
-    if (!in_game()) return "no game is being played (attract or a tilt)";
+    if (!test && !in_game()) return "no game is being played (attract or a tilt)";
+    if (test && in_game()) return "a game is being played (a test fires only outside a game)";
     if (!pp || pp > 255 || hp > 255) return "a power is out of 1..255";
     if (!pms || pms > PULSE_MAX) return "the pulse is out of 1..1000 ms";
     if (pms + (hp ? hms : 0) > CMD_MAX) return "one command is longer than 5000 ms";
@@ -80,14 +83,14 @@ static const char *refusal(struct out *o, u32 pp, u32 pms, u32 hp, u32 hms, u32 
     return 0;
 }
 
-int coil_drive(u32 node, u32 out, u32 pp, u32 pms, u32 hp, u32 hms, const char *what)
+static int drive(u32 node, u32 out, u32 pp, u32 pms, u32 hp, u32 hms, const char *what, int test)
 {
     struct { u8 coil, pulse_pwr; u16 pulse_ms; u8 hold_pwr, pad; u16 hold_ms, x; } spec;
     struct out *o = find(node, out);
     u32 now = ms_now() | 1u, prev;
     const char *why;
     if (!hp) hms = 0;
-    why = refusal(o, pp, pms, hp, hms, now);
+    why = refusal(o, pp, pms, hp, hms, now, test);
     if (why) { say("%s: REFUSED on %u:%u - %s", what, node, out, why); return 0; }
     prev = (o->next + RING - 1) % RING;
     if (o->until > now && o->at[prev]) o->ms[prev] = now - o->at[prev];   /* replaced: it was on until now */
@@ -106,6 +109,17 @@ int coil_drive(u32 node, u32 out, u32 pp, u32 pms, u32 hp, u32 hms, const char *
     o->live = 1;
     say("%s: fired %u:%u, %u/255 for %u ms then %u/255 for %u ms", what, node, out, pp, pms, hp, hms);
     return 1;
+}
+
+int coil_drive(u32 node, u32 out, u32 pp, u32 pms, u32 hp, u32 hms, const char *what)
+{
+    return drive(node, out, pp, pms, hp, hms, what, 0);
+}
+
+int coil_test(u32 node, u32 out, u32 pp, u32 pms, u32 hp, u32 hms, const char *what)
+{
+    if (!checked) coils_check();                       /* stock Pro mode: the tick never checked them */
+    return drive(node, out, pp, pms, hp, hms, what, 1);
 }
 
 void coils_all_off(const char *why)

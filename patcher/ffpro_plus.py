@@ -4,11 +4,12 @@ Stern Foo Fighters PRO 1.05.0 SD card image.
 
     python3 ffpro_plus.py                                   (asks for everything)
     python3 ffpro_plus.py check  IMAGE
-    python3 ffpro_plus.py patch  IMAGE OUTPUT [--post yes|no] [--magnet yes|no]
+    python3 ffpro_plus.py patch  IMAGE OUTPUT [--post on|off] [--magnet on|off] [--comp-secs 0..15]
+                                              [--comp-mball yes|no]
     python3 ffpro_plus.py unpatch IMAGE OUTPUT
 
 What it changes, on the card's system partition only:
-  * adds /usr/local/ffpro-plus/ (the runtime library, its settings file, a note)
+  * adds /usr/local/ffpro-plus/ (the runtime library, this card's factory settings, a note)
   * makes /etc/init.d/game_monitor (a link to Stern's start-up script) a copy of that script, taken from YOUR
     image, whose one line that starts the game also loads the library into the game.
 Nothing on the game partition, the settings (/data) or the logs (/dump) partitions changes, nothing is decrypted,
@@ -29,7 +30,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ext2fs import S_IFLNK, S_IFMT, S_IFREG, Ext, ExtError  # noqa: E402
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 RELEASE_TIME = 1797120000          # file times written onto the card (fixed, so a patch is reproducible)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -99,10 +100,11 @@ def partitions(f) -> list[tuple[int, int, int]]:
 class Card:
     """The partitions of a Spike 2 image that matter here, opened read-only."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, f=None, size: int | None = None):
+        """path, or an open reader `f` (seek/read: an SD card, see sdcard.py) of `size` bytes, named `path`."""
         self.path = path
-        self.f = open(path, "rb")
-        self.size = os.path.getsize(path)
+        self.f = f or open(path, "rb")
+        self.size = size if f else os.path.getsize(path)
         self.parts = partitions(self.f)
         # Everything the card uses ends with its last partition. A card bigger than Stern's layout (a 32 GB card
         # read whole, say) has unused space after that, which is not copied: the new image ends here.
@@ -157,6 +159,24 @@ class Card:
         return "game_monitor is neither a link nor a file"
 
 
+# The card's factory settings: the Premium/LE's own factory values unless the owner chooses others. The post and
+# magnet code are always installed; these say how the game starts (and what RESET FACTORY SETTINGS goes back to).
+LE_FACTORY = {"post_on": True, "magnet_on": True, "comp_secs": 0, "comp_mball": False}
+
+
+def factory_settings(post_on: bool = True, magnet_on: bool = True, comp_secs: int = 0, comp_mball: bool = False) -> dict:
+    if not 0 <= int(comp_secs) <= 15:
+        raise Refused("the compensation ball save time is 0 to 15 seconds")
+    return {"post_on": bool(post_on), "magnet_on": bool(magnet_on), "comp_secs": int(comp_secs),
+            "comp_mball": bool(comp_mball)}
+
+
+def describe(f: dict) -> str:
+    save = f"{f['comp_secs']} s" + (" (in multiball too)" if f["comp_mball"] and f["comp_secs"] else "")
+    return (f"post {'on' if f['post_on'] else 'off'}, magnet {'on' if f['magnet_on'] else 'off'}, "
+            f"compensation ball save {save if f['comp_secs'] else 'off'}")
+
+
 def read_settings(fs: Ext) -> dict:
     try:
         text = fs.read_file(fs.inode(fs.lookup(CFG))).decode()
@@ -168,6 +188,38 @@ def read_settings(fs: Ext) -> dict:
         if k and not k.startswith("#"):
             out[k] = v.strip()
     return out
+
+
+def settings_of(s: dict) -> dict | None:
+    """The factory settings in a card's cfg (read_settings), or None for a 0.2 card (which had none)."""
+    if "post_on" not in s:
+        return None
+    return factory_settings(s.get("post_on") == "1", s.get("magnet_on") == "1", int(s.get("comp_secs", "0")),
+                            s.get("comp_mball") == "1")
+
+
+def image_info(path: str) -> dict:
+    """What an image is, for the app: game, state, sizes and, when patched, its factory settings and whether it has
+    this release's library ("current")."""
+    card = identify(path)
+    try:
+        st = card.state()
+        info = {"path": path, "game": card.game_name, "state": st, "end": card.end, "size": card.size,
+                "factory": None, "legacy_parts": None, "current": False}
+        if st == "patched":
+            fs = card.sysfs()
+            s = read_settings(fs)
+            info["factory"] = settings_of(s)
+            if info["factory"] is None:
+                info["legacy_parts"] = {"post": s.get("post") == "1", "magnet": s.get("magnet") == "1"}
+            try:
+                lib = fs.read_file(fs.inode(fs.lookup(LIB)))
+            except (FileNotFoundError, ExtError):
+                lib = b""
+            info["current"] = hashlib.sha256(lib).hexdigest() == load_payload()[1] and info["factory"] is not None
+        return info
+    finally:
+        card.close()
 
 
 # ---- what goes onto the card ----------------------------------------------------------------------------------
@@ -197,11 +249,13 @@ def new_monitor(stock: bytes) -> bytes:
     return stock.replace(GAME_LINE, block)
 
 
-def settings_text(post: bool, magnet: bool) -> bytes:
-    return (f"# ffpro-plus {VERSION} settings, written by the patcher. 1 = installed, 0 = not.\n"
-            f"# A part that is installed can also be switched off in the game's service menu (see the README).\n"
-            f"post {int(post)}\n"
-            f"magnet {int(magnet)}\n").encode()
+def settings_text(f: dict) -> bytes:
+    return (f"# ffpro-plus {VERSION}: this card's factory settings, chosen when it was patched.\n"
+            f"# They apply at the first start-up and after RESET FACTORY SETTINGS; the service menu changes them.\n"
+            f"post_on {int(f['post_on'])}\n"
+            f"magnet_on {int(f['magnet_on'])}\n"
+            f"comp_secs {int(f['comp_secs'])}\n"
+            f"comp_mball {int(f['comp_mball'])}\n").encode()
 
 
 NOTE_TEXT = ("ffpro-plus: Premium/LE Overdrive post and Overlord magnet code for a Foo Fighters Pro 1.05.0.\n"
@@ -209,12 +263,12 @@ NOTE_TEXT = ("ffpro-plus: Premium/LE Overdrive post and Overlord magnet code for
              "To make this card stock again: ffpro_plus.py unpatch, or write Stern's own image.\n").encode()
 
 
-def apply_patch(fs: Ext, lib: bytes, post: bool, magnet: bool) -> None:
+def apply_patch(fs: Ext, lib: bytes, f: dict) -> None:
     stock = fs.read_file(fs.inode(fs.lookup(MONITOR_SCRIPT)))
     script = new_monitor(stock)
     fs.mkdir(DIR, RELEASE_TIME)
     fs.write_file(LIB, lib, RELEASE_TIME, 0o644)
-    fs.write_file(CFG, settings_text(post, magnet), RELEASE_TIME, 0o644)
+    fs.write_file(CFG, settings_text(f), RELEASE_TIME, 0o644)
     fs.write_file(NOTE, NOTE_TEXT, RELEASE_TIME, 0o644)
     fs.replace_with_file(MONITOR, script, RELEASE_TIME, 0o755)
 
@@ -228,10 +282,10 @@ def apply_unpatch(fs: Ext) -> None:
     fs.rmdir(DIR, when)
 
 
-def verify_patch(fs: Ext, lib: bytes, post: bool, magnet: bool) -> None:
+def verify_patch(fs: Ext, lib: bytes, f: dict) -> None:
     def body(p):
         return fs.read_file(fs.inode(fs.lookup(p)))
-    if body(LIB) != lib or body(CFG) != settings_text(post, magnet) or body(NOTE) != NOTE_TEXT:
+    if body(LIB) != lib or body(CFG) != settings_text(f) or body(NOTE) != NOTE_TEXT:
         raise Refused("a written file did not read back as written")
     if MARK not in body(MONITOR) or fs.mode(fs.inode(fs.lookup(MONITOR))) & S_IFMT != S_IFREG:
         raise Refused("the start-up script did not read back as written")
@@ -244,7 +298,7 @@ def verify_unpatch(fs: Ext) -> None:
 
 
 # ---- copying --------------------------------------------------------------------------------------------------
-def copy_image(src: str, dst: str, skip: tuple[int, int], total: int) -> tuple[str, list]:
+def copy_image(src: str, dst: str, skip: tuple[int, int], total: int, progress=None) -> tuple[str, list]:
     """Copy the first `total` bytes of src (up to the end of its last partition) to dst. Returns their sha256 and
     the sha256 of each region outside `skip` (the partition about to change), to compare the copy with afterwards."""
     whole = hashlib.sha256()
@@ -263,20 +317,23 @@ def copy_image(src: str, dst: str, skip: tuple[int, int], total: int) -> tuple[s
                     h.update(b[lo - done:hi - done])
             o.write(b)
             done += len(b)
-            if time.time() - last > 2:
+            if progress:
+                progress("copying", done, total)
+            elif time.time() - last > 2:
                 last = time.time()
                 rate = done / max(last - t0, 0.001) / 1e6
                 print(f"\r  copying: {done / 1e9:6.2f} of {total / 1e9:.2f} GB  ({rate:.0f} MB/s)  ", end="",
                       flush=True)
         o.flush()
         os.fsync(o.fileno())
-    print(f"\r  copied {total / 1e9:.2f} GB in {time.time() - t0:.0f} s{' ' * 30}", flush=True)
+    if not progress:
+        print(f"\r  copied {total / 1e9:.2f} GB in {time.time() - t0:.0f} s{' ' * 30}", flush=True)
     if done != total:
         raise Refused("the image got shorter while it was copied")
     return whole.hexdigest(), [(a, z, h.hexdigest()) for (a, z), h in zip(regions, region_h)]
 
 
-def hash_range(path: str, a: int, z: int) -> str:
+def hash_range(path: str, a: int, z: int, progress=None, label: str = "checking") -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         f.seek(a)
@@ -287,16 +344,18 @@ def hash_range(path: str, a: int, z: int) -> str:
                 break
             h.update(b)
             left -= len(b)
+            if progress:
+                progress(label, z - a - left, z - a)
     return h.hexdigest()
 
 
-def file_sha256(path: str) -> str:
-    return hash_range(path, 0, os.path.getsize(path))
+def file_sha256(path: str, progress=None) -> str:
+    return hash_range(path, 0, os.path.getsize(path), progress, "hashing")
 
 
 # ---- commands -------------------------------------------------------------------------------------------------
-def identify(path: str) -> Card:
-    card = Card(path)
+def identify(path: str, f=None, size: int | None = None) -> Card:
+    card = Card(path, f, size)
     sha = card.game_sha256()
     game = KNOWN_GAMES.get(sha)
     if not game:
@@ -305,6 +364,13 @@ def identify(path: str) -> Card:
                       "This release patches only that version. Update the machine to 1.05.0 first (Stern's image).")
     card.game_name = game
     return card
+
+
+def change(fs: Ext, what: str, lib: bytes | None, f: dict) -> None:
+    if what in ("unpatch", "update"):
+        apply_unpatch(fs)
+    if what in ("patch", "update"):
+        apply_patch(fs, lib, f)
 
 
 def cmd_check(path: str) -> int:
@@ -316,15 +382,26 @@ def cmd_check(path: str) -> int:
         f"{card.end / 1e9:.2f} GB" + (" (the rest is unused card space)" if card.end < card.size else ""))
     if st == "patched":
         s = read_settings(card.sysfs())
-        say(f"  installed: post {'yes' if s.get('post') == '1' else 'no'}, "
-            f"magnet {'yes' if s.get('magnet') == '1' else 'no'}")
+        if "post_on" in s:
+            say("  factory settings: " + describe(factory_settings(s.get("post_on") == "1", s.get("magnet_on") == "1",
+                                                                    int(s.get("comp_secs", "0")), s.get("comp_mball") == "1")))
+        else:
+            say(f"  an ffpro-plus 0.2 card: installed post {'yes' if s.get('post') == '1' else 'no'}, "
+                f"magnet {'yes' if s.get('magnet') == '1' else 'no'}")
     card.sysfs()._check_writable()
     say("  the system partition is one the patcher can write")
     card.close()
     return 0
 
 
-def run_change(src: str, dst: str, what: str, post: bool = True, magnet: bool = True, verify_copy: bool = True) -> int:
+def run_change(src: str, dst: str, what: str, factory: dict | None = None, verify_copy: bool = True,
+               progress=None) -> int:
+    """Write a copy of src to dst: "patch" (stock in, patched out), "unpatch" (patched in, stock out) or "update"
+    (patched in, patched with this release and the given factory settings out: an unpatch and a patch in one copy).
+    progress(stage, done, total) is called while the big copy and the checks run (the command line prints its own)."""
+    if what not in ("patch", "unpatch", "update"):
+        raise ValueError(what)
+    f = factory_settings(**factory) if factory else dict(LE_FACTORY)
     if os.path.abspath(src) == os.path.abspath(dst):
         raise Refused("the output must be a new file (the input is never changed)")
     if os.path.exists(dst):
@@ -336,13 +413,13 @@ def run_change(src: str, dst: str, what: str, post: bool = True, magnet: bool = 
         card.close()
         raise Refused(f"this image is {st!r}; {what} needs a {want} image")
     lib = lib_sha = None
-    if what == "patch":
+    if what != "unpatch":
         lib, lib_sha = load_payload()
     # a full rehearsal in memory on the input (opened read-only) before anything is written
     fs = card.sysfs()
     fs.writable = True
     fs._check_writable()
-    apply_patch(fs, lib, post, magnet) if what == "patch" else apply_unpatch(fs)
+    change(fs, what, lib, f)
     if fs.check_counts():
         raise Refused("rehearsal: the free counts did not add up")
     system, end, size = card.system, card.end, card.size
@@ -356,46 +433,49 @@ def run_change(src: str, dst: str, what: str, post: bool = True, magnet: bool = 
     if end < size:
         say(f"  (up to the end of the card's last partition: {end / 1e9:.2f} of {size / 1e9:.2f} GB. The rest is "
             "unused card space.)")
-    src_sha, regions = copy_image(src, dst, (system[1], system[2]), end)
     try:
-        with open(dst, "r+b") as f:
-            fs = Ext(f, system[1], writable=True)
-            apply_patch(fs, lib, post, magnet) if what == "patch" else apply_unpatch(fs)
+        src_sha, regions = copy_image(src, dst, (system[1], system[2]), end, progress)
+        with open(dst, "r+b") as out:
+            fs = Ext(out, system[1], writable=True)
+            change(fs, what, lib, f)
             bad = fs.check_counts()
             if bad:
                 raise Refused("free counts did not add up: " + "; ".join(bad[:3]))
             n = fs.commit()
-            os.fsync(f.fileno())
-        with open(dst, "rb") as f:
-            fs = Ext(f, system[1])
-            verify_patch(fs, lib, post, magnet) if what == "patch" else verify_unpatch(fs)
+            os.fsync(out.fileno())
+        with open(dst, "rb") as out:
+            fs = Ext(out, system[1])
+            verify_unpatch(fs) if what == "unpatch" else verify_patch(fs, lib, f)
             if fs.check_counts():
                 raise Refused("the written file system's counts do not add up")
         say(f"  wrote {n} blocks of p{system[0]} and read them back")
         if verify_copy:
             say("  checking the copy against the input outside the system partition (re-reads the output)...")
             for a, z, h in regions:
-                if hash_range(dst, a, z) != h:
+                if hash_range(dst, a, z, progress, "checking the copy") != h:
                     raise Refused(f"the copy differs from the input in bytes {a}..{z}: the PC's memory or disk "
                                   "changed it. Delete the output and run again; if it repeats, test the PC's RAM.")
+        out_sha = file_sha256(dst, progress)
     except BaseException:
-        say(f"FAILED: deleting the unfinished output {dst}")
-        try:
-            os.remove(dst)
-        except OSError:
-            pass
+        if os.path.exists(dst):
+            say(f"Stopped: deleting the unfinished output {dst}")
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
         raise
-    out_sha = file_sha256(dst)
     report = {"tool": f"ffpro-plus {VERSION}", "action": what, "game": card.game_name,
               "input": os.path.basename(src), "input_bytes": size, "copied_bytes": end,
               "input_sha256": src_sha, "output": os.path.basename(dst),
               "output_sha256": out_sha, "system_partition": system[0],
-              "installed": {"post": post, "magnet": magnet} if what == "patch" else None,
+              "factory_settings": None if what == "unpatch" else f,
               "library_sha256": lib_sha}
     with open(dst + ".ffpro-plus.json", "w", encoding="utf-8") as r:
         json.dump(report, r, indent=2)
+    if what != "unpatch":
+        say(f"  this card's factory settings: {describe(f)}")
     say(f"done: {dst}\n  sha256 {out_sha}\n  record: {dst}.ffpro-plus.json")
-    if what == "patch":
+    if what != "unpatch":
         say("Write it to an SD card with Raspberry Pi Imager or balenaEtcher, keep your original card safe, and see "
             "the README for the first-power-on checks.")
     return 0
@@ -472,6 +552,26 @@ def ask_output(default: str, need: int) -> str | None:
         say("  " + line)
 
 
+def ask_factory() -> dict:
+    """The card's factory settings. The code for both parts always goes in; these only say how the game starts."""
+    say("The post and magnet code both go onto the card. Each can be switched on or off later in the service menu\n"
+        "(Feature Adjustments #93 to #96). Choose how this card starts, and what RESET FACTORY SETTINGS goes back to.")
+    if ask(f"Use the Premium/LE's factory settings ({describe(LE_FACTORY)})? [Y/n] ").lower() not in ("n", "no"):
+        return dict(LE_FACTORY)
+    post = ask("Overdrive post (left outlane up-post) on? [Y/n] ").lower() not in ("n", "no")
+    magnet = ask("Overlord magnet on? [Y/n] ").lower() not in ("n", "no")
+    secs = 0
+    if post:
+        while True:
+            v = ask("Overdrive compensation ball save time, 0 (off) to 15 seconds [0]: ") or "0"
+            if v.isdigit() and 0 <= int(v) <= 15:
+                secs = int(v)
+                break
+            say("  A whole number of seconds, 0 to 15.")
+    mball = secs > 0 and ask("Compensation ball save in multiball too? [y/N] ").lower() in ("y", "yes")
+    return factory_settings(post, magnet, secs, mball)
+
+
 def interactive() -> int:
     say(f"ffpro-plus {VERSION}: Premium/LE post and magnet code for a Foo Fighters Pro 1.05.0 card image.\n"
         "Your image is only read; a new, patched image is written beside it.\n")
@@ -508,13 +608,9 @@ def interactive() -> int:
             return 1
         dst = ask_output(dst, end)
         return 1 if dst is None else run_change(src, dst, "unpatch")
-    post = ask("Install the Overdrive post (left outlane up-post) code? [Y/n] ").lower() not in ("n", "no")
-    magnet = ask("Install the Overlord magnet code? [Y/n] ").lower() not in ("n", "no")
-    if not (post or magnet):
-        say("Nothing chosen: nothing to do.")
-        return 1
+    f = ask_factory()
     dst = ask_output(dst, end)
-    return 1 if dst is None else run_change(src, dst, "patch", post, magnet)
+    return 1 if dst is None else run_change(src, dst, "patch", f)
 
 
 def main(argv: list[str]) -> int:
@@ -527,19 +623,29 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("patch", help="write a patched copy of a stock 1.05.0 image")
     p.add_argument("image")
     p.add_argument("output")
-    p.add_argument("--post", type=yes_no, default=True, help="install the Overdrive post code (default yes)")
-    p.add_argument("--magnet", type=yes_no, default=True, help="install the Overlord magnet code (default yes)")
+    p.add_argument("--post", type=yes_no, default=True, help="the Overdrive post on at start (default on)")
+    p.add_argument("--magnet", type=yes_no, default=True, help="the Overlord magnet on at start (default on)")
+    p.add_argument("--comp-secs", type=int, default=0, metavar="0..15",
+                   help="Overdrive compensation ball save time in seconds (default 0: off)")
+    p.add_argument("--comp-mball", type=yes_no, default=False, help="the compensation ball save in multiball too (default no)")
     p.add_argument("--no-verify-copy", action="store_true", help="skip re-reading the copy (faster)")
     u = sub.add_parser("unpatch", help="write a stock copy of a patched image")
     u.add_argument("image")
     u.add_argument("output")
+    up = sub.add_parser("update", help="write a copy of a patched image with this release and new factory settings")
+    up.add_argument("image")
+    up.add_argument("output")
+    up.add_argument("--post", type=yes_no, default=True, help="the Overdrive post on at start (default on)")
+    up.add_argument("--magnet", type=yes_no, default=True, help="the Overlord magnet on at start (default on)")
+    up.add_argument("--comp-secs", type=int, default=0, metavar="0..15", help="compensation ball save seconds")
+    up.add_argument("--comp-mball", type=yes_no, default=False, help="the ball save in multiball too (default no)")
+    up.add_argument("--no-verify-copy", action="store_true", help="skip re-reading the copy (faster)")
     a = ap.parse_args(argv)
     if a.cmd == "check":
         return cmd_check(a.image)
-    if a.cmd == "patch":
-        if not (a.post or a.magnet):
-            raise Refused("--post no and --magnet no: nothing to install")
-        return run_change(a.image, a.output, "patch", a.post, a.magnet, not a.no_verify_copy)
+    if a.cmd in ("patch", "update"):
+        f = factory_settings(a.post, a.magnet, a.comp_secs, a.comp_mball)
+        return run_change(a.image, a.output, a.cmd, f, not a.no_verify_copy)
     return run_change(a.image, a.output, "unpatch")
 
 

@@ -59,13 +59,14 @@ class PortableCardTest(unittest.TestCase):
         self.undo()
         shutil.rmtree(self.d)
 
-    def check_patched(self, path, post, magnet):
+    def check_patched(self, path, factory=None):
+        f = factory or ffpro_plus.LE_FACTORY
         c = ffpro_plus.Card(path)
         try:
             self.assertEqual(c.state(), "patched")
             fs = c.sysfs()
             self.assertEqual(fs.check_counts(), [])
-            self.assertEqual(ffpro_plus.read_settings(fs), {"post": "1" if post else "0", "magnet": "1" if magnet else "0"})
+            self.assertEqual(ffpro_plus.read_settings(fs), {k: str(int(v)) for k, v in f.items()})
             lib = fs.read_file(fs.inode(fs.lookup(ffpro_plus.LIB)))
             self.assertEqual(lib, ffpro_plus.load_payload()[0])
             body = fs.read_file(fs.inode(fs.lookup(ffpro_plus.MONITOR)))
@@ -82,13 +83,17 @@ class PortableCardTest(unittest.TestCase):
             c.close()
 
     def test_patch_each_choice_then_unpatch(self):
-        for post, magnet in ((True, True), (True, False), (False, True)):
-            with self.subTest(post=post, magnet=magnet):
-                tag = f"{int(post)}{int(magnet)}"
+        """Every choice installs the same library; only the factory settings file differs."""
+        for f in (dict(ffpro_plus.LE_FACTORY), ffpro_plus.factory_settings(True, False, 7, True),
+                  ffpro_plus.factory_settings(False, True, 0, False), ffpro_plus.factory_settings(False, False, 15, False)):
+            with self.subTest(**f):
+                tag = "".join(str(int(v)) for v in f.values())
                 out = os.path.join(self.d, f"plus-{tag}.raw")
                 back = os.path.join(self.d, f"stock-{tag}.raw")
-                self.assertEqual(ffpro_plus.run_change(self.card, out, "patch", post, magnet), 0)
-                self.check_patched(out, post, magnet)
+                self.assertEqual(ffpro_plus.run_change(self.card, out, "patch", f), 0)
+                self.check_patched(out, f)
+                with open(out + ".ffpro-plus.json", encoding="utf-8") as r:
+                    self.assertEqual(__import__("json").load(r)["factory_settings"], f)
                 same_outside(self, self.card, out, self.p2)
                 if E2FSCK:
                     rc, text = fsck(out, *self.p2)
@@ -103,6 +108,61 @@ class PortableCardTest(unittest.TestCase):
                 finally:
                     c.close()
                 same_outside(self, self.card, back, self.p2)
+
+    def old_patch(self, out, lib=b"an older library", cfg=None):
+        """A patched image as an older release made it: another library, and (cfg) its own settings file."""
+        real = (ffpro_plus.load_payload, ffpro_plus.settings_text)
+        ffpro_plus.load_payload = lambda: (lib, __import__("hashlib").sha256(lib).hexdigest())
+        if cfg is not None:
+            ffpro_plus.settings_text = lambda f: cfg
+        try:
+            ffpro_plus.run_change(self.card, out, "patch")
+        finally:
+            ffpro_plus.load_payload, ffpro_plus.settings_text = real
+
+    def test_image_info(self):
+        i = ffpro_plus.image_info(self.card)
+        self.assertEqual((i["state"], i["current"], i["factory"]), ("stock", False, None))
+        new = os.path.join(self.d, "new.raw")
+        f = ffpro_plus.factory_settings(False, True, 4, True)
+        ffpro_plus.run_change(self.card, new, "patch", f)
+        i = ffpro_plus.image_info(new)
+        self.assertEqual((i["state"], i["current"], i["factory"]), ("patched", True, f))
+        old = os.path.join(self.d, "old.raw")
+        self.old_patch(old)
+        i = ffpro_plus.image_info(old)
+        self.assertEqual((i["state"], i["current"]), ("patched", False))
+        v02 = os.path.join(self.d, "v02.raw")
+        self.old_patch(v02, cfg=b"post 1\nmagnet 0\n")
+        i = ffpro_plus.image_info(v02)
+        self.assertEqual((i["current"], i["factory"], i["legacy_parts"]), (False, None, {"post": True, "magnet": False}))
+
+    def test_update_an_older_patch_in_one_copy(self):
+        old = os.path.join(self.d, "old.raw")
+        self.old_patch(old, cfg=b"post 1\nmagnet 1\n")
+        new = os.path.join(self.d, "new.raw")
+        f = ffpro_plus.factory_settings(True, False, 9, False)
+        self.assertEqual(ffpro_plus.run_change(old, new, "update", f), 0)
+        self.check_patched(new, f)
+        self.assertTrue(ffpro_plus.image_info(new)["current"])
+        same_outside(self, self.card, new, self.p2)
+        if E2FSCK:
+            rc, text = fsck(new, *self.p2)
+            self.assertEqual(rc, 0, text)
+        back = os.path.join(self.d, "back.raw")
+        ffpro_plus.run_change(new, back, "unpatch")
+        same_outside(self, self.card, back, self.p2)
+        self.assertEqual(ffpro_plus.image_info(back)["state"], "stock")
+        with self.assertRaises(ffpro_plus.Refused):                      # update needs a patched image
+            ffpro_plus.run_change(self.card, os.path.join(self.d, "x.raw"), "update", f)
+
+    def test_update_changes_only_the_factory_settings(self):
+        a = os.path.join(self.d, "a.raw")
+        b = os.path.join(self.d, "b.raw")
+        ffpro_plus.run_change(self.card, a, "patch")
+        f = ffpro_plus.factory_settings(False, False, 0, False)
+        ffpro_plus.run_change(a, b, "update", f)
+        self.check_patched(b, f)
 
     def test_patching_twice_is_refused(self):
         out = os.path.join(self.d, "plus.raw")
@@ -129,12 +189,28 @@ class PortableCardTest(unittest.TestCase):
         out = os.path.join(self.d, "plus.img")
         self.assertEqual(ffpro_plus.run_change(big, out, "patch"), 0)
         self.assertEqual(os.path.getsize(out), os.path.getsize(self.card))
-        self.check_patched(out, True, True)
+        self.check_patched(out)
         same_outside(self, self.card, out, self.p2)
         with open(out + ".ffpro-plus.json", encoding="utf-8") as r:
             rec = __import__("json").load(r)
         self.assertEqual((rec["input_bytes"], rec["copied_bytes"]),
                          (os.path.getsize(big), os.path.getsize(self.card)))
+
+    def test_a_stopped_copy_leaves_no_output(self):
+        """Stopped part way (Ctrl+C, or Cancel in the app): the unfinished image is deleted."""
+        out = os.path.join(self.d, "plus.raw")
+
+        def stop(stage, done, total):
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            ffpro_plus.run_change(self.card, out, "patch", progress=stop)
+        self.assertFalse(os.path.exists(out))
+
+    def test_progress_reports_each_stage(self):
+        seen = set()
+        out = os.path.join(self.d, "plus.raw")
+        ffpro_plus.run_change(self.card, out, "patch", progress=lambda stage, done, total: seen.add(stage))
+        self.assertEqual(seen, {"copying", "checking the copy", "hashing"})
 
     def test_refuses_an_image_cut_short(self):
         short = os.path.join(self.d, "short.img")
@@ -161,20 +237,33 @@ class PortableCardTest(unittest.TestCase):
         return rc, "\n".join(said)
 
     def test_interactive_helps_find_the_image_and_takes_a_quoted_path(self):
-        rc, text = self.run_interactive([os.path.join(self.d, "nope.img"), f'"{self.card}"', "", "n", ""])
+        rc, text = self.run_interactive([os.path.join(self.d, "nope.img"), f'"{self.card}"', "", ""])
         self.assertEqual(rc, 0)
         self.assertIn('"Image File" box', text)
         self.assertIn("No file at", text)
-        self.check_patched(os.path.join(self.d, "card-ffpro-plus.raw"), True, False)
+        self.check_patched(os.path.join(self.d, "card-ffpro-plus.raw"))
+
+    def test_interactive_chooses_the_factory_settings(self):
+        # not the LE's: post on, magnet off, a 20 s answer refused, then 6 s, in multiball too
+        rc, text = self.run_interactive([self.card, "n", "", "n", "20", "6", "y", ""])
+        self.assertEqual(rc, 0)
+        self.assertIn("0 to 15", text)
+        self.check_patched(os.path.join(self.d, "card-ffpro-plus.raw"), ffpro_plus.factory_settings(True, False, 6, True))
+        self.assertIn("factory settings: post on, magnet off, compensation ball save 6 s (in multiball too)", text)
+
+    def test_interactive_post_off_skips_the_ball_save_questions(self):
+        rc, text = self.run_interactive([self.card, "n", "n", "", ""])
+        self.assertEqual(rc, 0)
+        self.check_patched(os.path.join(self.d, "card-ffpro-plus.raw"), ffpro_plus.factory_settings(False, True, 0, False))
 
     def test_interactive_checks_space_before_any_other_question(self):
         other = os.path.join(self.d, "roomy")
         os.mkdir(other)
         free = lambda path: (10 << 30) if os.path.abspath(path) == os.path.abspath(other) else 1
-        rc, text = self.run_interactive([self.card, other, "", "", ""], free)
+        rc, text = self.run_interactive([self.card, other, "", ""], free)
         self.assertEqual(rc, 0)
-        self.assertLess(text.index("Not enough room"), text.index("Install the Overdrive post"))
-        self.check_patched(os.path.join(other, "card-ffpro-plus.raw"), True, True)
+        self.assertLess(text.index("Not enough room"), text.index("Premium/LE's factory settings"))
+        self.check_patched(os.path.join(other, "card-ffpro-plus.raw"))
 
 
 @unittest.skipUnless(TOOLS, "needs mke2fs, e2fsck, debugfs and sfdisk (Linux)")
@@ -192,13 +281,14 @@ class PatcherTest(unittest.TestCase):
 
     def test_patch_then_unpatch(self):
         out, back = os.path.join(self.d, "plus.raw"), os.path.join(self.d, "stock.raw")
-        self.assertEqual(ffpro_plus.run_change(self.card, out, "patch", True, False), 0)
+        f = ffpro_plus.factory_settings(True, False, 3, False)
+        self.assertEqual(ffpro_plus.run_change(self.card, out, "patch", f), 0)
         rc, text = fsck(out, *self.p2)
         self.assertEqual(rc, 0, text)
         c = ffpro_plus.Card(out)
         self.assertEqual(c.state(), "patched")
         fs = c.sysfs()
-        self.assertEqual(ffpro_plus.read_settings(fs), {"post": "1", "magnet": "0"})
+        self.assertEqual(ffpro_plus.read_settings(fs), {"post_on": "1", "magnet_on": "0", "comp_secs": "3", "comp_mball": "0"})
         body = fs.read_file(fs.inode(fs.lookup(ffpro_plus.MONITOR)))
         self.assertIn(b"LD_PRELOAD=/usr/local/ffpro-plus/ffpro-plus.so $1", body)
         self.assertEqual(body.count(b"\t$1\n"), 1)            # the else branch keeps the stock line

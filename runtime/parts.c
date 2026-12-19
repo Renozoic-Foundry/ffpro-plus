@@ -99,6 +99,11 @@ static int outlanes_shot_veto(u32 *regs)
     return 0;                                          /* the Pro's handler goes on (not its shot: it returns) */
 }
 
+int post_test(void)                                    /* the service menu's TEST FIRE OUTLANE UP POST */
+{
+    return coil_test(POST_NODE, POST_OUT, POST_PULSE_PWR, POST_PULSE_MS, POST_HOLD_PWR, POST_HOLD_MS, "test: the post");
+}
+
 void post_install(void)
 {
     say("post: left outlane hook %s; flipper in the window %s; recovery shot %s",
@@ -211,6 +216,11 @@ static void rule_1(const u32 *regs)                    /* stage 1: only a shot w
 }
 static void rule_2(const u32 *regs) { say("magnet: Overlord rule, stage 3 (shot 0x%08x:%08x)", regs[5], regs[4]); ask(0, 0, 0x102); }
 static void rule_3(const u32 *regs) { say("magnet: Overlord rule, site 3 (shot 0x%08x:%08x)", regs[5], regs[4]); ask(0, 0, 0x103); }
+
+int magnet_test(void)                                  /* the service menu's TEST FIRE OVERLORD MAGNET */
+{
+    return coil_test(MAG_NODE, MAG_OUT, P0[0].power, P0[0].ms, 0, 0, "test: the magnet");   /* pattern 0's first pulse */
+}
 
 void magnet_install(void)
 {

@@ -1,5 +1,5 @@
 {
   "library": "ffpro-plus.so",
-  "sha256": "716bc0b5a1fdb8210f9b689a3d096ce4cd90f9d4e814dc2ff467648bcfbffdda",
+  "sha256": "5bc479e2f1562e650ddd689fceb2fcc43b1944f6c88ee4fe51249fe64e3ccd0e",
   "compiler": "arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0"
 }

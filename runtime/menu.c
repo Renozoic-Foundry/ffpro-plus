@@ -3,11 +3,16 @@
  * The Premium/LE has these as feature adjustments: DISABLE OUTLANE UP POST, OVERDRIVE COMPENSATION BALL SAVE TIME,
  * OVERDRIVE COMP. BALL SAVE IN MBALL and DISABLE OVERLORD MAGNET (factory values: no, 0 s, no, no). The Pro has none
  * of them, and the numbers the LE gives them are other settings on the Pro. So the rows here are numbered after the
- * Pro's own last adjustment (252): 253 and up, only for the parts the patcher installed, in this order:
- *     post installed:   DISABLE OUTLANE UP POST, OVERDRIVE COMPENSATION BALL SAVE TIME, OVERDRIVE COMP. BALL SAVE IN MBALL
- *     magnet installed: DISABLE OVERLORD MAGNET
- *     either installed: STOCK PRO MODE (AFTER RESTART), ours alone (the LE has no such setting). Its value is kept at
- *                       once but read only at start-up (main.c), so a session is never part stock, part modified.
+ * Pro's own last adjustment (252): 253 and up, all of them on every patched card, in this order:
+ *     #93 DISABLE OUTLANE UP POST, #94 OVERDRIVE COMPENSATION BALL SAVE TIME, #95 OVERDRIVE COMP. BALL SAVE IN MBALL,
+ *     #96 DISABLE OVERLORD MAGNET (the LE's four);
+ *     #97 STOCK PRO MODE (AFTER RESTART), ours alone (the LE has no such setting). Its value is kept at once but read
+ *         only at start-up (main.c), so a session is never part stock, part modified;
+ *     #98 TEST FIRE OUTLANE UP POST, #99 TEST FIRE OVERLORD MAGNET: set to YES, outside a game, to fire the part once
+ *         (the post: the LE's 2 s command; the magnet: one pulse). They always read NO and are never saved. A Pro has
+ *         no coil record for either output, so the service menu's own coil tests can't list them.
+ * Each row's factory value (RESET FACTORY SETTINGS, and the value a new patch starts with) is this card's own, chosen
+ * when it was patched (main.c).
  *
  * How the game keeps its adjustments (read from the Pro 1.05.0 program): a fixed table of 44-byte records, one per
  * adjustment number, a count, and the values in its non-volatile memory, saved to the card as a map keyed by each
@@ -24,11 +29,11 @@
  *                     routine, used by every registry in the game (hot: the check is two compares). For the
  *                     adjustment registry and one of our numbers it answers our record.
  *   value             "the value of adjustment <n>": ours answers our value.
- *   factory value     "the factory value of adjustment <n>": ours answers 0.
+ *   factory value     "the factory value of adjustment <n>": ours answers the card's factory value.
  *   set               "adjustment <n> := <v>" (the menu's edit): ours checks the range, keeps the value, applies it
  *                     to the running parts and rewrites our file. The game's own announcements of a change are not
  *                     sent for ours (no part of the game listens for our numbers).
- *   reset all         RESET FACTORY SETTINGS and the install presets call it: ours go back to 0 as well, and the
+ *   reset all         RESET FACTORY SETTINGS calls it: ours go back to the card's factory values as well, and the
  *                     game's own reset runs as written. The game also calls it while it starts on a new or migrated
  *                     memory; before its first periodic service ours are left alone (they are not in that memory).
  *   Feature page      The menu's Feature Adjustments entry opens the generic adjustment page with the range
@@ -53,19 +58,24 @@ struct adj_record {                     /* the game's 44-byte adjustment record 
 };
 typedef char record_is_44_bytes[sizeof(struct adj_record) == 44 ? 1 : -1];
 
-enum row_kind { ROW_POST_OFF, ROW_COMP_SECS, ROW_COMP_MBALL, ROW_MAGNET_OFF, ROW_STOCK };
-#define MAX_ROWS 5u
+enum row_kind { ROW_POST_OFF, ROW_COMP_SECS, ROW_COMP_MBALL, ROW_MAGNET_OFF, ROW_STOCK, ROW_TEST_POST, ROW_TEST_MAGNET };
+#define MAX_ROWS 7u
 
 #define CAP_POST "DISABLE OUTLANE UP POST"
 #define CAP_SECS "OVERDRIVE COMPENSATION BALL SAVE TIME"
 #define CAP_MBALL "OVERDRIVE COMP. BALL SAVE IN MBALL"
 #define CAP_MAGNET "DISABLE OVERLORD MAGNET"
 #define CAP_STOCK "STOCK PRO MODE (AFTER RESTART)"
+#define CAP_TEST_POST "TEST FIRE OUTLANE UP POST"
+#define CAP_TEST_MAGNET "TEST FIRE OVERLORD MAGNET"
 static const char *const langs_post[6] = { CAP_POST, CAP_POST, CAP_POST, CAP_POST, CAP_POST, 0 };
 static const char *const langs_secs[6] = { CAP_SECS, CAP_SECS, CAP_SECS, CAP_SECS, CAP_SECS, 0 };
 static const char *const langs_mball[6] = { CAP_MBALL, CAP_MBALL, CAP_MBALL, CAP_MBALL, CAP_MBALL, 0 };
 static const char *const langs_magnet[6] = { CAP_MAGNET, CAP_MAGNET, CAP_MAGNET, CAP_MAGNET, CAP_MAGNET, 0 };
 static const char *const langs_stock[6] = { CAP_STOCK, CAP_STOCK, CAP_STOCK, CAP_STOCK, CAP_STOCK, 0 };
+static const char *const langs_test_post[6] = { CAP_TEST_POST, CAP_TEST_POST, CAP_TEST_POST, CAP_TEST_POST, CAP_TEST_POST, 0 };
+static const char *const langs_test_magnet[6] = { CAP_TEST_MAGNET, CAP_TEST_MAGNET, CAP_TEST_MAGNET, CAP_TEST_MAGNET,
+                                                  CAP_TEST_MAGNET, 0 };
 static const char no_help[] = "";
 
 static struct { u32 value; u32 check; } live[MAX_ROWS] __attribute__((aligned(8)));
@@ -92,6 +102,7 @@ static void apply(u32 i)
     case ROW_COMP_MBALL: set.comp_mball = v; break;
     case ROW_MAGNET_OFF: set.magnet_on = !v; break;
     case ROW_STOCK: set.stock = v; break;              /* kept for the next start-up; this one keeps stock_running */
+    case ROW_TEST_POST: case ROW_TEST_MAGNET: break;   /* never kept */
     }
 }
 
@@ -107,10 +118,10 @@ static u32 put(char *out, u32 cap, const char *f, ...)
 
 static void persist(const char *why)
 {
-    char buf[160];
-    u32 n = put(buf, sizeof buf, "post_on %u\nmagnet_on %u\ncomp_secs %u\ncomp_mball %u\nstock %u\n",
+    char buf[192];
+    u32 n = put(buf, sizeof buf, "post_on %u\nmagnet_on %u\ncomp_secs %u\ncomp_mball %u\nstock %u\nfactory %u\n",
                 set.post_on ? 1u : 0u, set.magnet_on ? 1u : 0u, set.comp_secs, set.comp_mball ? 1u : 0u,
-                set.stock ? 1u : 0u);
+                set.stock ? 1u : 0u, factory_code());
     int ok = write_file_atomic(SETTINGS_PATH, buf, n);
     say("menu: %s: post %s, magnet %s, compensation ball save %u s%s, stock Pro mode %s%s; %s %s", why,
         set.post_on ? "on" : "OFF", set.magnet_on ? "on" : "OFF", set.comp_secs,
@@ -155,6 +166,10 @@ static int set_veto(u32 *regs)                         /* r0 = adjustment number
         say("menu: %s := %u refused (range %u..%u)", rec[i].caption, v, rec[i].min, rec[i].max);
         return 1;
     }
+    if (kind[i] == ROW_TEST_POST || kind[i] == ROW_TEST_MAGNET) {
+        if (v) kind[i] == ROW_TEST_POST ? post_test() : magnet_test();
+        return 1;                                      /* the row stays NO */
+    }
     if (v == live[i].value) return 1;
     store(i, v);
     apply(i);
@@ -184,13 +199,14 @@ static int feature_page_veto(u32 *regs)
 }
 
 /* ---- install ----------------------------------------------------------------------------------------------------- */
-static void add_row(enum row_kind k, const char *caption, const char *const *captions, u32 max, u32 type, u32 value)
+static void add_row(enum row_kind k, const char *caption, const char *const *captions, u32 max, u32 type, u32 factory,
+                    u32 value)
 {
     u32 i = rows;
     struct adj_record *r = &rec[i];
     if (i >= MAX_ROWS) return;
     r->live = &live[i].value;
-    r->factory = 0;
+    r->factory = factory > max ? max : factory;
     r->min = 0;
     r->max = max;
     r->step = 1;
@@ -206,18 +222,17 @@ static void add_row(enum row_kind k, const char *caption, const char *const *cap
     rows = i + 1u;
 }
 
-void menu_install(void)
+void menu_install(int save_now)
 {
     u32 i, n = 0, nrows;
     int ok;
-    if (set.post_installed) {
-        add_row(ROW_POST_OFF, CAP_POST, langs_post, 1, ADJ_TYPE_YES_NO, !set.post_on);
-        add_row(ROW_COMP_SECS, CAP_SECS, langs_secs, 15, ADJ_TYPE_SECONDS, set.comp_secs);
-        add_row(ROW_COMP_MBALL, CAP_MBALL, langs_mball, 1, ADJ_TYPE_YES_NO, set.comp_mball ? 1u : 0u);
-    }
-    if (set.magnet_installed) add_row(ROW_MAGNET_OFF, CAP_MAGNET, langs_magnet, 1, ADJ_TYPE_YES_NO, !set.magnet_on);
-    if (!rows) return;
-    add_row(ROW_STOCK, CAP_STOCK, langs_stock, 1, ADJ_TYPE_YES_NO, set.stock);
+    add_row(ROW_POST_OFF, CAP_POST, langs_post, 1, ADJ_TYPE_YES_NO, !fac.post_on, !set.post_on);
+    add_row(ROW_COMP_SECS, CAP_SECS, langs_secs, 15, ADJ_TYPE_SECONDS, fac.comp_secs, set.comp_secs);
+    add_row(ROW_COMP_MBALL, CAP_MBALL, langs_mball, 1, ADJ_TYPE_YES_NO, fac.comp_mball, set.comp_mball);
+    add_row(ROW_MAGNET_OFF, CAP_MAGNET, langs_magnet, 1, ADJ_TYPE_YES_NO, !fac.magnet_on, !set.magnet_on);
+    add_row(ROW_STOCK, CAP_STOCK, langs_stock, 1, ADJ_TYPE_YES_NO, 0, set.stock);
+    add_row(ROW_TEST_POST, CAP_TEST_POST, langs_test_post, 1, ADJ_TYPE_YES_NO, 0, 0);
+    add_row(ROW_TEST_MAGNET, CAP_TEST_MAGNET, langs_test_magnet, 1, ADJ_TYPE_YES_NO, 0, 0);
     for (i = FEATURE_FIRST; i <= FEATURE_LAST; i++) feature_list[n++] = (u16)i;
     for (i = 0; i < rows; i++) feature_list[n++] = (u16)(ADJ_COUNT + i);
     feature_list[n] = 0;
@@ -235,4 +250,5 @@ void menu_install(void)
     say("menu: %u row(s) at the end of Feature Adjustments, numbers %u..%u; RESET FACTORY SETTINGS %s", rows,
         ADJ_COUNT, ADJ_COUNT + rows - 1u,
         hook_veto(SITE_ADJ_RESET_ALL, reset_all_veto, 0) ? "resets them too" : "does NOT reset them (not hooked)");
+    if (save_now) persist("the card's factory settings");
 }

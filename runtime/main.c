@@ -4,13 +4,22 @@
  * first proves it is in Foo Fighters Pro 1.05.0: the running program's GNU build id must be the one in game.h. In any
  * other process or build it does nothing at all, not even open its log.
  *
+ * Settings. The post and magnet code are always installed; what the owner chose when patching is this card's FACTORY
+ * settings (CFG_PATH, written by the patcher: post_on, magnet_on, comp_secs, comp_mball). The operator's current values
+ * are in SETTINGS_PATH, which the service menu rewrites. That file also keeps "factory <n>": the factory settings it was
+ * last started with. When the file is missing, or its factory settings are not the card's (a new patch, or a 0.2
+ * card), the card's factory settings are applied once, at this start-up; after that the service menu rules, and
+ * RESET FACTORY SETTINGS goes back to them.
+ *
  * STOCK PRO MODE (a service menu row) is read once, here at start-up. When it is on, only the service menu is hooked,
  * and the game plays and reports to Insider Connected as a stock Pro. A change to the row takes effect at the next
  * start-up, so a session is either all stock or all modified, and a modified game is never reported.
  * SPDX-License-Identifier: MIT */
 #include "ffpro.h"
 
-struct settings set = { 0, 0, 1, 1, 0, 0, 0, 0 };      /* the LE's factory values: post on, magnet on, 0 s, no; not stock */
+struct settings set = { 1, 1, 0, 0, 0, 0 };            /* the LE's factory values: post on, magnet on, 0 s, no; not stock */
+struct settings fac = { 1, 1, 0, 0, 0, 0 };            /* replaced by the card's own (CFG_PATH) */
+static u32 file_factory;                               /* "factory <n>" in SETTINGS_PATH (0: not there) */
 static u32 ticks;
 static int was_in_game;
 
@@ -49,20 +58,34 @@ static int our_program(void)
 }
 
 /* ---- settings: "name value" lines ----------------------------------------------------------------------------- */
-static void read_settings(const char *path, int installed)
+u32 factory_code(void)
+{
+    return 1u + (fac.post_on ? 1u : 0u) + (fac.magnet_on ? 2u : 0u) + (fac.comp_mball ? 4u : 0u) + fac.comp_secs * 8u;
+}
+
+static void clamp(struct settings *s)
+{
+    s->post_on = s->post_on ? 1u : 0u;
+    s->magnet_on = s->magnet_on ? 1u : 0u;
+    s->comp_mball = s->comp_mball ? 1u : 0u;
+    if (s->comp_secs > 15) s->comp_secs = 15;
+    s->stock = s->stock ? 1u : 0u;
+}
+
+/* Reads "name value" lines into *s; returns 0 when the file is not there. "post"/"magnet" are 0.2's names. */
+static int read_settings(const char *path, struct settings *s, u32 *factory)
 {
     char buf[512];
     const char *p, *v;
-    if (read_file(path, buf, sizeof buf) < 0) { say("settings: %s not there: %s", path, installed ? "nothing installed" : "the LE's factory values"); return; }
+    if (read_file(path, buf, sizeof buf) < 0) return 0;
     for (p = buf; *p;) {
         u32 x = 0, *to = 0;
-        if (installed && (v = str_word(p, "post "))) to = &set.post_installed;
-        else if (installed && (v = str_word(p, "magnet "))) to = &set.magnet_installed;
-        else if (!installed && (v = str_word(p, "post_on "))) to = &set.post_on;
-        else if (!installed && (v = str_word(p, "magnet_on "))) to = &set.magnet_on;
-        else if (!installed && (v = str_word(p, "comp_secs "))) to = &set.comp_secs;
-        else if (!installed && (v = str_word(p, "comp_mball "))) to = &set.comp_mball;
-        else if (!installed && (v = str_word(p, "stock "))) to = &set.stock;
+        if ((v = str_word(p, "post_on ")) || (v = str_word(p, "post "))) to = &s->post_on;
+        else if ((v = str_word(p, "magnet_on ")) || (v = str_word(p, "magnet "))) to = &s->magnet_on;
+        else if ((v = str_word(p, "comp_secs "))) to = &s->comp_secs;
+        else if ((v = str_word(p, "comp_mball "))) to = &s->comp_mball;
+        else if ((v = str_word(p, "stock "))) to = &s->stock;
+        else if (factory && (v = str_word(p, "factory "))) to = factory;
         if (to) {
             for (; *v >= '0' && *v <= '9'; v++) x = x * 10u + (u32)(*v - '0');
             *to = x;
@@ -70,8 +93,35 @@ static void read_settings(const char *path, int installed)
         while (*p && *p != '\n') p++;
         if (*p) p++;
     }
-    if (set.comp_secs > 15) set.comp_secs = 15;
-    set.stock = set.stock ? 1u : 0u;
+    clamp(s);
+    return 1;
+}
+
+static void say_settings(const char *what, const struct settings *s)
+{
+    say("%s: post %s, magnet %s, compensation ball save %u s%s", what, s->post_on ? "on" : "OFF",
+        s->magnet_on ? "on" : "OFF", s->comp_secs, s->comp_mball ? " (in multiball too)" : "");
+}
+
+/* The card's factory settings, then the operator's; the factory ones win once, when they are new to the file. */
+static int load_settings(void)
+{
+    int have;
+    if (!read_settings(CFG_PATH, &fac, 0)) say("settings: %s not there: the LE's factory values", CFG_PATH);
+    fac.stock = 0;
+    say_settings("this card's factory settings", &fac);
+    have = read_settings(SETTINGS_PATH, &set, &file_factory);
+    if (have && file_factory == factory_code()) {
+        say_settings("settings (service menu)", &set);
+        return 0;
+    }
+    set.post_on = fac.post_on;
+    set.magnet_on = fac.magnet_on;
+    set.comp_secs = fac.comp_secs;
+    set.comp_mball = fac.comp_mball;
+    say("settings: %s: the factory settings apply from this start-up", have ? "the card's factory settings are new"
+                                                                             : "no service menu settings yet");
+    return 1;                                          /* the menu writes the file once it is installed */
 }
 
 /* ---- the game's periodic service and its events ---------------------------------------------------------------- */
@@ -87,7 +137,7 @@ static int tick_veto(u32 *regs)
         magnet_clear("not in a game");
     }
     was_in_game = now_in;
-    if (now_in && set.magnet_installed) magnet_tick();
+    if (now_in) magnet_tick();
     return 0;
 }
 
@@ -106,16 +156,12 @@ static int dispatch_veto(u32 *regs)
 
 __attribute__((constructor)) static void ffpro_start(void)
 {
+    int fresh;
     if (!our_program()) return;                        /* another program, or another build: stay out of the way */
     log_open(LOG_PATH);
     say("ffpro-plus %s in %s", VERSION, GAME_NAME);
-    read_settings(CFG_PATH, 1);
-    read_settings(SETTINGS_PATH, 0);
-    say("installed: post %s, magnet %s; settings: post %s, magnet %s, compensation ball save %u s%s, stock Pro mode %s",
-        set.post_installed ? "yes" : "no", set.magnet_installed ? "yes" : "no", set.post_on ? "on" : "OFF",
-        set.magnet_on ? "on" : "OFF", set.comp_secs, set.comp_mball ? " (in multiball too)" : "",
-        set.stock ? "ON" : "off");
-    if (!set.post_installed && !set.magnet_installed) { say("nothing installed: nothing hooked"); return; }
+    fresh = load_settings();
+    say("stock Pro mode %s", set.stock ? "ON" : "off");
     set.stock_running = set.stock;
     if (set.stock_running) {
         /* STOCK PRO MODE, read once here: the whole session is stock, so no game is ever part modified. Only what
@@ -124,14 +170,14 @@ __attribute__((constructor)) static void ffpro_start(void)
             "plays and reports as a stock Pro; only the service menu rows are hooked");
         say("tick: %s", hook_veto(SITE_TICK, tick_veto, 0) ? "counted only"
                                                            : "NOT HOOKED (RESET FACTORY SETTINGS will not reset our rows)");
-        menu_install();
+        menu_install(fresh);
         return;
     }
     if (!insider_install()) { say("insider: the gate could not be installed: NOTHING is hooked, the game runs stock"); return; }
     say("insider: game sessions, high scores, game events and the achievement query are kept off Insider Connected");
     if (!hook_veto(SITE_TICK, tick_veto, 0)) { say("tick: NOT HOOKED: nothing else is hooked either"); return; }
     say("events: %s", hook_veto(SITE_DISPATCH, dispatch_veto, 0) ? "hooked" : "NOT HOOKED (outputs still go off out of a game)");
-    if (set.post_installed) post_install();
-    if (set.magnet_installed) magnet_install();
-    menu_install();                                    /* at least one part is installed (checked above) */
+    post_install();
+    magnet_install();
+    menu_install(fresh);
 }

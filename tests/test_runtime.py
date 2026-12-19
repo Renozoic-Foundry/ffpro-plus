@@ -115,9 +115,11 @@ class RuntimeSafetyTest(unittest.TestCase):
                        check=True, capture_output=True)
         return out
 
-    def run_stand_in(self, program, sites=(), settings=None):
-        """Run under qemu with a guest root that has /dump and the installed settings (and the operator's settings
-        file, if given). Returns (changed words, the library's log text)."""
+    FACTORY = "post_on 1\nmagnet_on 1\ncomp_secs 0\ncomp_mball 0\n"
+
+    def run_stand_in(self, program, sites=(), settings=None, factory=FACTORY):
+        """Run under qemu with a guest root that has /dump and the card's factory settings (and the operator's
+        settings file, if given). Returns (changed words, the library's log text)."""
         root = tempfile.mkdtemp(dir=self.d)
         os.symlink(os.path.join(ARM_ROOT, "lib"), os.path.join(root, "lib"))
         os.makedirs(os.path.join(root, "dump"))
@@ -128,7 +130,7 @@ class RuntimeSafetyTest(unittest.TestCase):
                 f.write(settings)
         os.makedirs(os.path.join(root, "usr/local/ffpro-plus"))
         with open(os.path.join(root, "usr/local/ffpro-plus/ffpro-plus.cfg"), "w") as f:
-            f.write("post 1\nmagnet 1\n")
+            f.write(factory)
         args = [QEMU, "-L", root, program, self.lib]
         if sites:
             path = os.path.join(root, "sites.txt")
@@ -206,6 +208,33 @@ class RuntimeSafetyTest(unittest.TestCase):
         self.assertEqual(self.changed_sites(changed), sorted(self.MODE_SITES), log)
         self.assertIn("kept off Insider Connected", log)
         self.assertNotIn("STOCK PRO MODE", log)
+
+    def test_parts_switched_off_by_default_are_still_installed(self):
+        """0.3: the post and magnet code are always installed; the factory settings only switch them off."""
+        changed, log = self.run_stand_in(self.game, [self.site(n) for n in self.MODE_SITES], None,
+                                         "post_on 0\nmagnet_on 0\ncomp_secs 5\ncomp_mball 1\n")
+        self.assertEqual(self.changed_sites(changed), sorted(self.MODE_SITES), log)
+        self.assertIn("this card's factory settings: post OFF, magnet OFF, compensation ball save 5 s (in multiball too)",
+                      log)
+        self.assertIn("no service menu settings yet: the factory settings apply from this start-up", log)
+
+    def test_the_operators_settings_win_over_the_same_factory_settings(self):
+        """A settings file written under these factory settings (factory 31 = post off, magnet on, 3 s, in
+        multiball) is the operator's: kept."""
+        changed, log = self.run_stand_in(self.game, (), "post_on 1\nmagnet_on 0\ncomp_secs 0\ncomp_mball 0\nstock 0\n"
+                                         "factory 31\n", "post_on 0\nmagnet_on 1\ncomp_secs 3\ncomp_mball 1\n")
+        self.assertIn("settings (service menu): post on, magnet OFF, compensation ball save 0 s", log)
+        self.assertNotIn("apply from this start-up", log)
+
+    def test_new_factory_settings_apply_once(self):
+        """A settings file from other factory settings (or from 0.2, with none) gives way to the card's, keeping
+        only its STOCK PRO MODE."""
+        for old in ("post_on 1\nmagnet_on 1\ncomp_secs 0\ncomp_mball 0\nstock 1\n",
+                    "post_on 1\nmagnet_on 1\ncomp_secs 0\ncomp_mball 0\nstock 1\nfactory 4\n"):
+            with self.subTest(old=old):
+                changed, log = self.run_stand_in(self.game, (), old, "post_on 0\nmagnet_on 1\ncomp_secs 3\ncomp_mball 1\n")
+                self.assertIn("the card's factory settings are new: the factory settings apply from this start-up", log)
+                self.assertIn("stock Pro mode ON", log)
 
 
 if __name__ == "__main__":
