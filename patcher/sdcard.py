@@ -115,7 +115,7 @@ def card_end(dev) -> int:
 
 
 def what_is(dev) -> str:
-    """A line saying what's on a card, or that it isn't a Foo Fighters Pro 1.05.0 card."""
+    """A line saying what's on a card, or that it isn't a Foo Fighters Pro card this release knows."""
     try:
         if not fp.partitions(Seekable(dev)):
             return "no partitions (a blank card)"
@@ -126,7 +126,7 @@ def what_is(dev) -> str:
     try:
         card = fp.identify(dev.name, Seekable(dev), dev.size)
     except (fp.Refused, fp.ExtError, OSError):
-        return "not a Foo Fighters Pro 1.05.0 card"
+        return f"not a Foo Fighters Pro {fp.SUPPORTED} card"
     try:
         st = card.state()
     finally:
@@ -203,9 +203,9 @@ def read_card(dev, dst: str, progress=None, opener=None) -> dict:
 
 
 def write_card(dev, src: str, progress=None, opener=None) -> dict:
-    """Write the Foo Fighters Pro 1.05.0 image src (stock or patched) onto the card, up to the end of its last
-    partition, and read it back. The card's first sector is blanked first and written last; if the job stops or the
-    card doesn't read back right, the card is left blank there (exceptions carry card_blank = True)."""
+    """Write the Foo Fighters Pro image src (stock or patched, a version this release knows) onto the card, up to the
+    end of its last partition, and read it back. The card's first sector is blanked first and written last; if the
+    job stops or the card doesn't read back right, the card is left blank there (exceptions carry card_blank = True)."""
     opener = opener or open_image
     card = fp.identify(src)
     try:
@@ -213,7 +213,8 @@ def write_card(dev, src: str, progress=None, opener=None) -> dict:
     finally:
         card.close()
     if st not in ("stock", "patched"):
-        raise CardError(f"this image is {st!r}: only stock and patched Foo Fighters Pro 1.05.0 images are written")
+        raise CardError(f"this image is {st!r}: only stock and patched Foo Fighters Pro {fp.SUPPORTED} images "
+                        "are written")
     sec = dev.sector
     if end % sec:
         raise CardError(f"this image's last partition doesn't end on the card's {sec}-byte sectors")

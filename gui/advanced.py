@@ -201,7 +201,7 @@ class Advanced(ttk.Frame):
         else:
             msg = "Check that this is the card you mean: a USB stick looks the same to Windows." + others
         if not sdcard.is_admin():
-            msg += "\n" + words.ADMIN_NEEDED + " Use Restart as administrator, at the top."
+            msg += "\n" + words.ADMIN_HINT
         self.card_info.configure(text=msg)
         self.sync()
 

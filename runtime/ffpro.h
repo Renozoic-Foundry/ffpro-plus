@@ -5,7 +5,7 @@
 #include "hook.h"
 #include "game.h"
 
-#define VERSION "0.3.0"
+#define VERSION "1.0.0"
 #define CFG_PATH "/usr/local/ffpro-plus/ffpro-plus.cfg"      /* this card's factory settings, from the patcher */
 #define SETTINGS_PATH "/dump/ffpro-plus.settings"            /* the operator's values (the service menu writes it) */
 #define LOG_PATH "/dump/ffpro-plus.log"

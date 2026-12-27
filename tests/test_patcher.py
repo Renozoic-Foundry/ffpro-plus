@@ -164,6 +164,81 @@ class PortableCardTest(unittest.TestCase):
         ffpro_plus.run_change(a, b, "update", f)
         self.check_patched(b, f)
 
+    def make_download_layout(self, path):
+        """Turn the card into the layout of Stern's downloadable image: game_monitor is Stern's script itself (a
+        file), and there is no package copy of it to read (it is removed, so the patcher can't be using it)."""
+        with open(path, "r+b") as f:
+            fs = ext2fs.Ext(f, self.p2[0], writable=True)
+            script = fs.read_file(fs.inode(fs.lookup(ffpro_plus.MONITOR_SCRIPT)))
+            fs.replace_with_file(ffpro_plus.MONITOR, script, T, 0o755)
+            fs.remove(ffpro_plus.MONITOR_SCRIPT, T)
+            fs.commit()
+        return script
+
+    def monitor(self, path):
+        c = ffpro_plus.Card(path)
+        try:
+            fs = c.sysfs()
+            raw = fs.inode(fs.lookup(ffpro_plus.MONITOR))
+            return fs.mode(raw) & ext2fs.S_IFMT, fs.read_file(raw), fs.exists(ffpro_plus.ORIG)
+        finally:
+            c.close()
+
+    def test_sterns_downloadable_image_layout(self):
+        """Stern's downloadable image keeps game_monitor as a file: it is stock, patches, and unpatches back to the
+        same file (kept in the folder meanwhile); update works on it too."""
+        script = self.make_download_layout(self.card)
+        self.assertEqual(self.monitor(self.card), (ext2fs.S_IFREG, script, False))
+        self.assertEqual(ffpro_plus.image_info(self.card)["state"], "stock")
+        out, back, upd = (os.path.join(self.d, n) for n in ("plus.raw", "back.raw", "upd.raw"))
+        self.assertEqual(ffpro_plus.run_change(self.card, out, "patch"), 0)
+        self.check_patched(out)
+        kind, body, kept = self.monitor(out)
+        self.assertTrue(kept)
+        self.assertEqual(body, ffpro_plus.new_monitor(script))
+        same_outside(self, self.card, out, self.p2)
+        f = ffpro_plus.factory_settings(True, False, 2, False)
+        self.assertEqual(ffpro_plus.run_change(out, upd, "update", f), 0)
+        self.check_patched(upd, f)
+        self.assertTrue(self.monitor(upd)[2])
+        self.assertEqual(ffpro_plus.run_change(upd, back, "unpatch"), 0)
+        self.assertEqual(self.monitor(back), (ext2fs.S_IFREG, script, False))
+        self.assertEqual(ffpro_plus.image_info(back)["state"], "stock")
+        c = ffpro_plus.Card(back)
+        try:
+            self.assertFalse(c.sysfs().exists(ffpro_plus.DIR))
+            self.assertEqual(c.sysfs().check_counts(), [])
+        finally:
+            c.close()
+        same_outside(self, self.card, back, self.p2)
+        for p in (out, upd, back):
+            if E2FSCK:
+                rc, text = fsck(p, *self.p2)
+                self.assertEqual(rc, 0, text)
+
+    def test_a_machine_updated_card_still_unpatches_to_the_link(self):
+        """A card the machine has updated (game_monitor a link): no copy is kept, unpatch puts the link back."""
+        out, back = os.path.join(self.d, "plus.raw"), os.path.join(self.d, "back.raw")
+        ffpro_plus.run_change(self.card, out, "patch")
+        self.assertFalse(self.monitor(out)[2])
+        ffpro_plus.run_change(out, back, "unpatch")
+        kind, body, kept = self.monitor(back)
+        self.assertEqual((kind, body.decode()), (ext2fs.S_IFLNK, ffpro_plus.MONITOR_TARGET))
+
+    def test_a_foreign_script_is_refused(self):
+        """game_monitor as a file that is not Stern's script (another mod): neither stock nor patched."""
+        with open(self.card, "r+b") as f:
+            fs = ext2fs.Ext(f, self.p2[0], writable=True)
+            fs.replace_with_file(ffpro_plus.MONITOR, b"#!/bin/sh\nexec something-else $1\n", T, 0o755)
+            fs.commit()
+        with self.assertRaises(ffpro_plus.Refused):
+            ffpro_plus.run_change(self.card, os.path.join(self.d, "x.raw"), "patch")
+
+    def test_knows_both_game_versions(self):
+        self.assertIn("Foo Fighters Pro 1.05.0", ffpro_plus.KNOWN_GAMES.values())
+        self.assertIn("Foo Fighters Pro 1.06.0", ffpro_plus.KNOWN_GAMES.values())
+        self.assertEqual(ffpro_plus.SUPPORTED, "1.05.0 or 1.06.0")
+
     def test_patching_twice_is_refused(self):
         out = os.path.join(self.d, "plus.raw")
         self.assertEqual(ffpro_plus.run_change(self.card, out, "patch"), 0)
@@ -172,9 +247,10 @@ class PortableCardTest(unittest.TestCase):
 
     def test_refuses_unknown_game(self):
         ffpro_plus.KNOWN_GAMES.clear()
-        with self.assertRaises(ffpro_plus.Refused):
+        with self.assertRaises(ffpro_plus.Refused) as e:
             ffpro_plus.run_change(self.card, os.path.join(self.d, "x.raw"), "patch")
         self.assertFalse(os.path.exists(os.path.join(self.d, "x.raw")))
+        self.assertIn("look for a newer ffpro-plus release", str(e.exception))      # not "go back to 1.05.0"
 
     def test_refuses_output_same_as_input(self):
         with self.assertRaises(ffpro_plus.Refused):

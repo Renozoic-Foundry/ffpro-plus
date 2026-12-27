@@ -16,7 +16,7 @@ $CC -O2 -marm -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard \
     -fno-unwind-tables -fvisibility=hidden -fno-ident -ffile-prefix-map="$here"=. \
     -Wall -Wextra -Werror -Wno-unused-parameter \
     -Wl,--build-id=none -Wl,-z,noexecstack -Wl,-soname,ffpro-plus.so -Wl,--hash-style=both \
-    -o "$out/ffpro-plus.so.tmp" main.c parts.c coils.c insider.c menu.c hook.c sys.c -lgcc
+    -o "$out/ffpro-plus.so.tmp" main.c games.c parts.c coils.c insider.c menu.c hook.c sys.c -lgcc
 arm-linux-gnueabihf-strip --strip-unneeded -R .comment "$out/ffpro-plus.so.tmp" 2>/dev/null || true
 mv "$out/ffpro-plus.so.tmp" "$out/ffpro-plus.so"
 sha=$(sha256sum "$out/ffpro-plus.so" | cut -d' ' -f1)

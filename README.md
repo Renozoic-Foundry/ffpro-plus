@@ -1,12 +1,12 @@
 # ffpro-plus
 
 Premium/LE **Overdrive post** and **Overlord magnet** behaviour for a Stern **Foo Fighters Pro** running game code
-**1.05.0**, for owners who have fitted the Premium/LE parts to their Pro.
+**1.05.0** or **1.06.0**, for owners who have fitted the Premium/LE parts to their Pro.
 
 **It is only for a Pro modified to add the Overdrive post, the Overlord magnet, or both.** Without at least one of
 them fitted and wired, it adds nothing to the game. How to add them: [docs/HARDWARE.md](docs/HARDWARE.md).
 
-The patcher takes an image of your own Foo Fighters Pro 1.05.0 SD card and writes a new image with this project's
+The patcher takes an image of your own Foo Fighters Pro SD card and writes a new image with this project's
 small runtime library added. Your image is only read. On Windows, the ffpro-plus app also reads and writes the SD
 cards, step by step: see [the user guide](docs/USER-GUIDE.md). The command-line patcher runs on Windows 11, macOS and
 Linux and needs nothing but Python 3.
@@ -17,7 +17,8 @@ Linux and needs nothing but Python 3.
 > [Safety](#safety). Games played on a patched card are not reported to Insider Connected: see
 > [Insider Connected](#insider-connected).
 
-**Status: 0.3.0, in testing.** It has been developed and tested on one machine. Please report what you find.
+**Status: 1.0.0.** Tested on a Foo Fighters Pro with the Premium/LE parts fitted, running 1.05.0 and 1.06.0. Please
+report what you find in [Issues](https://github.com/Renozoic-Foundry/ffpro-plus/issues).
 
 ## What it does
 
@@ -60,7 +61,8 @@ switched off later (see [Settings](#settings)).
 
 ## What you need
 
-- A Foo Fighters **Pro** running **1.05.0**. The patcher checks the exact program and refuses anything else.
+- A Foo Fighters **Pro** running **1.05.0** or **1.06.0**. The patcher checks the exact program and refuses anything
+  else.
 - The Premium/LE parts fitted and wired. See [docs/HARDWARE.md](docs/HARDWARE.md). With the code installed but no
   parts fitted, the game drives two unused outputs, and nothing should happen.
 - An image (`.raw` or `.img`) of your card, and room on your computer for a second one (about 16 GB).
@@ -78,8 +80,8 @@ it from a release (or build it from `gui/` with `gui\build_exe.ps1`). Windows Sm
 program the first time: choose **More info**, then **Run anyway**.
 
 - At start it offers to restart as administrator: Windows lets only administrators read and write SD cards. Choose
-  **No** to work with image files only; **Restart as administrator** at the top of the window offers it again.
-- **Guided** walks you through it: read the card (or pick an image you have), choose how the parts start, create
+  **No** to work with image files only; **Restart as administrator** at the top right offers it again.
+- **Guided** walks you through it: read the card (or pick an image you have), choose your settings, create
   the patched image, write it to a spare card. An image that already has this version goes straight to writing; an
   image from an older version is offered an update. Rest the pointer on anything, or on an (i), for an
   explanation.
@@ -97,10 +99,10 @@ unfinished card is left blank (the app says so; write it again).
 ### 1. Make an image of your card
 
 Power the machine off and take out its SD card. Reading **your own** card keeps your settings, audits and high scores,
-which live on the card. (Stern's downloadable 1.05.0 image works too, but starts with factory settings.)
+which live on the card. (Stern's downloadable 1.05.0 or 1.06.0 image works too, but starts with factory settings.)
 
 - **Windows, with the ffpro-plus app:** put the card in the reader, start the app as administrator, and choose
-  **Read my machine's SD card** (in Advanced, **Read card to an image...**). The app reads the card up to the end of
+  **Read the card...** (in Advanced, **Read card to an image...**). The app reads the card up to the end of
   its last partition, then reads it again to check the image. A card is about 15.5 GB: allow 5 to 15 minutes,
   depending on the reader.
 - **Windows, with Win32 Disk Imager:** in the **Image File** box, choose a folder and a file name ending in `.img`.
@@ -155,7 +157,7 @@ All four can be changed later on the machine (see [Settings](#settings)). A part
 start switched off, and be switched on in the service menu once they are.
 
 The patcher:
-1. checks that the image is a Foo Fighters Pro 1.05.0 card;
+1. checks that the image is a Foo Fighters Pro 1.05.0 or 1.06.0 card;
 2. rehearses every change in memory;
 3. copies the image;
 4. makes the changes on the copy;
@@ -254,6 +256,21 @@ Updating changes only the system partition, so everything else on the card carri
 own settings in `/dump`. If the new patch's factory settings differ from the old one's (and when moving
 from 0.2, which had none), the new factory settings apply once at the first start-up; STOCK PRO MODE is kept.
 
+## When Stern releases new game code
+
+Each Stern release is a new program, and ffpro-plus knows each one it supports by its exact build. So:
+
+- **If your machine updates itself** (over the network or from a USB stick), the update replaces the game program.
+  It may leave this project's files on the card; that is safe, because the library checks the program's build at
+  every start-up and does nothing at all in one it doesn't know. The machine then plays as a stock Pro, and the
+  service menu shows no ffpro-plus rows. (If the card was patched by a release that already knows the new version,
+  the post and magnet carry on.)
+- **To get the post and magnet back**, wait for an ffpro-plus release that lists the new version, then read your card,
+  patch it with that release (step 2), and write it to a card (step 3). The patcher refuses a game version it doesn't
+  know, so it can't be used too early by mistake.
+- **To stay on a version ffpro-plus supports**, don't take the update yet, or keep your patched card and use it in place
+  of the updated one. A release that adds a version keeps the older ones it supported.
+
 ## Safety
 
 - You are adding high-voltage (48 V) coils to a machine. Disconnect power before working on it, follow Stern's manual
@@ -265,10 +282,11 @@ from 0.2, which had none), the new factory settings apply once at the first star
   - off at every ball end, tilt and game end.
 
   These limits are a safety net. They don't make faulty wiring safe.
-- The library starts only in Stern's Foo Fighters Pro 1.05.0 program, checked by the program's build id. It hooks a
-  spot in the program only if a checksum of that spot matches. On any other code it does nothing.
-- A game update from Stern replaces the patched files, which makes the machine stock again. Patch the new version
-  only when this project supports it.
+- The library starts only in Stern's Foo Fighters Pro 1.05.0 and 1.06.0 programs, checked by the program's build
+  id. It hooks a spot in the program only if a checksum of that spot matches. On any other code it does nothing.
+- After a game update from Stern to a version this release doesn't know, the machine plays as a stock Pro. Patch the
+  new version only when this project supports it (see
+  [When Stern releases new game code](#when-stern-releases-new-game-code)).
 
 ## How it works
 

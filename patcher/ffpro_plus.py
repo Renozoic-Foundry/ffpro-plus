@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ffpro-plus patcher: adds the Premium/LE Overdrive post and Overlord magnet code to a copy of a
-Stern Foo Fighters PRO 1.05.0 SD card image.
+Stern Foo Fighters PRO 1.05.0 or 1.06.0 SD card image.
 
     python3 ffpro_plus.py                                   (asks for everything)
     python3 ffpro_plus.py check  IMAGE
@@ -10,10 +10,12 @@ Stern Foo Fighters PRO 1.05.0 SD card image.
 
 What it changes, on the card's system partition only:
   * adds /usr/local/ffpro-plus/ (the runtime library, this card's factory settings, a note)
-  * makes /etc/init.d/game_monitor (a link to Stern's start-up script) a copy of that script, taken from YOUR
-    image, whose one line that starts the game also loads the library into the game.
+  * makes /etc/init.d/game_monitor, Stern's start-up script, a copy of that script taken from YOUR image, whose one
+    line that starts the game also loads the library into the game. On a card the machine has updated itself it is a
+    link into /spk/packages; on Stern's downloadable image it is the script itself, and a copy of the original is kept
+    in the folder.
 Nothing on the game partition, the settings (/data) or the logs (/dump) partitions changes, nothing is decrypted,
-and the input image is only read. `unpatch` puts the link back and removes the folder.
+and the input image is only read. `unpatch` puts Stern's script (or the link) back and removes the folder.
 
 Pure Python 3.8+ standard library: Windows, macOS and Linux alike.
 """
@@ -30,7 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ext2fs import S_IFLNK, S_IFMT, S_IFREG, Ext, ExtError  # noqa: E402
 
-VERSION = "0.3.0"
+VERSION = "1.0.0"
 RELEASE_TIME = 1797120000          # file times written onto the card (fixed, so a patch is reproducible)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,7 +41,9 @@ PAYLOAD = os.environ.get("FFPRO_PLUS_PAYLOAD") or os.path.join(os.path.dirname(H
 # The game programs this release knows, by the SHA-256 of /foo_fighters_pro/game on the game partition.
 KNOWN_GAMES = {
     "a0c4df719036ea6173eb5f36a0454c90d022b349dfb77146892e940fa1f970b3": "Foo Fighters Pro 1.05.0",
+    "8fc118482cb9af4cf20a0f9adf0f981dbcc597834c5d1786fb79c6b17483024b": "Foo Fighters Pro 1.06.0",
 }
+SUPPORTED = " or ".join(n.split()[-1] for n in KNOWN_GAMES.values())     # "1.05.0 or 1.06.0"
 GAME_FILE = "/foo_fighters_pro/game"
 MONITOR = "/etc/init.d/game_monitor"
 MONITOR_TARGET = "../../spk/packages/spike-2_7_0/etc/init.d/game_monitor"
@@ -51,6 +55,7 @@ DIR = "/usr/local/ffpro-plus"
 LIB = DIR + "/ffpro-plus.so"
 CFG = DIR + "/ffpro-plus.cfg"
 NOTE = DIR + "/README.txt"
+ORIG = DIR + "/game_monitor.stern"     # Stern's script, kept when it was a file (a downloadable image), for unpatch
 MARK = b"# ffpro-plus:"
 
 CHUNK = 16 << 20
@@ -122,7 +127,7 @@ class Card:
                 continue
             if self.game is None and fs.exists(GAME_FILE):
                 self.game = (num, off, ln)
-            elif self.system is None and fs.exists("/etc/init.d") and fs.exists(MONITOR_SCRIPT):
+            elif self.system is None and fs.exists("/etc/init.d") and fs.exists(MONITOR):
                 self.system = (num, off, ln)
         if not self.game:
             raise Refused(f"no game partition with {GAME_FILE}: not a Foo Fighters Pro card image")
@@ -155,6 +160,10 @@ class Card:
             body = fs.read_file(raw)
             if MARK in body:
                 return "patched"
+            if hashlib.sha256(body).hexdigest() in STOCK_SCRIPT_SHA256:     # Stern's downloadable image
+                if fs.exists(DIR):
+                    return f"game_monitor is stock but {DIR} exists (a half-removed patch?)"
+                return "stock"
             return "game_monitor is a file of someone else's (another mod, or PAD): remove that first"
         return "game_monitor is neither a link nor a file"
 
@@ -258,25 +267,40 @@ def settings_text(f: dict) -> bytes:
             f"comp_mball {int(f['comp_mball'])}\n").encode()
 
 
-NOTE_TEXT = ("ffpro-plus: Premium/LE Overdrive post and Overlord magnet code for a Foo Fighters Pro 1.05.0.\n"
+NOTE_TEXT = ("ffpro-plus: Premium/LE Overdrive post and Overlord magnet code for a Foo Fighters Pro.\n"
              "Not made, approved or supported by Stern Pinball. Source and instructions: see the project's README.\n"
              "To make this card stock again: ffpro_plus.py unpatch, or write Stern's own image.\n").encode()
 
 
+def monitor_is_file(fs: Ext) -> bool:
+    """True when Stern's start-up script is a file at MONITOR (a downloadable image), False when MONITOR is a link to
+    it (a card the machine has updated)."""
+    return fs.mode(fs.inode(fs.lookup(MONITOR))) & S_IFMT == S_IFREG
+
+
 def apply_patch(fs: Ext, lib: bytes, f: dict) -> None:
-    stock = fs.read_file(fs.inode(fs.lookup(MONITOR_SCRIPT)))
+    as_file = monitor_is_file(fs)
+    stock = fs.read_file(fs.inode(fs.lookup(MONITOR if as_file else MONITOR_SCRIPT)))
     script = new_monitor(stock)
     fs.mkdir(DIR, RELEASE_TIME)
     fs.write_file(LIB, lib, RELEASE_TIME, 0o644)
     fs.write_file(CFG, settings_text(f), RELEASE_TIME, 0o644)
     fs.write_file(NOTE, NOTE_TEXT, RELEASE_TIME, 0o644)
+    if as_file:
+        fs.write_file(ORIG, stock, RELEASE_TIME, 0o644)
     fs.replace_with_file(MONITOR, script, RELEASE_TIME, 0o755)
 
 
 def apply_unpatch(fs: Ext) -> None:
     when = RELEASE_TIME
-    fs.replace_with_symlink(MONITOR, MONITOR_TARGET, when)
-    for p in (LIB, CFG, NOTE):
+    if fs.exists(ORIG):                                # it was Stern's file: put it back as it was
+        stock = fs.read_file(fs.inode(fs.lookup(ORIG)))
+        if hashlib.sha256(stock).hexdigest() not in STOCK_SCRIPT_SHA256:
+            raise Refused(f"{ORIG} on this card is not Stern's start-up script: not unpatching")
+        fs.replace_with_file(MONITOR, stock, when, 0o755)
+    else:                                              # a 0.2/0.3 patch, or a card the machine had updated
+        fs.replace_with_symlink(MONITOR, MONITOR_TARGET, when)
+    for p in (LIB, CFG, NOTE, ORIG):
         if fs.exists(p):
             fs.remove(p, when)
     fs.rmdir(DIR, when)
@@ -289,11 +313,18 @@ def verify_patch(fs: Ext, lib: bytes, f: dict) -> None:
         raise Refused("a written file did not read back as written")
     if MARK not in body(MONITOR) or fs.mode(fs.inode(fs.lookup(MONITOR))) & S_IFMT != S_IFREG:
         raise Refused("the start-up script did not read back as written")
+    if fs.exists(ORIG) and hashlib.sha256(body(ORIG)).hexdigest() not in STOCK_SCRIPT_SHA256:
+        raise Refused("the kept copy of Stern's start-up script did not read back as written")
 
 
 def verify_unpatch(fs: Ext) -> None:
     raw = fs.inode(fs.lookup(MONITOR))
-    if fs.mode(raw) & S_IFMT != S_IFLNK or fs.read_file(raw).decode() != MONITOR_TARGET or fs.exists(DIR):
+    kind = fs.mode(raw) & S_IFMT
+    if kind == S_IFLNK:
+        ok = fs.read_file(raw).decode() == MONITOR_TARGET
+    else:
+        ok = kind == S_IFREG and hashlib.sha256(fs.read_file(raw)).hexdigest() in STOCK_SCRIPT_SHA256
+    if not ok or fs.exists(DIR):
         raise Refused("the card did not read back as stock")
 
 
@@ -360,8 +391,9 @@ def identify(path: str, f=None, size: int | None = None) -> Card:
     game = KNOWN_GAMES.get(sha)
     if not game:
         card.close()
-        raise Refused(f"the game program on this card (sha256 {sha[:16]}...) is not Foo Fighters Pro 1.05.0. "
-                      "This release patches only that version. Update the machine to 1.05.0 first (Stern's image).")
+        raise Refused(f"the game program on this card (sha256 {sha[:16]}...) is not one this release knows: it "
+                      f"patches Foo Fighters Pro {SUPPORTED} only. If the machine runs newer code from Stern, look "
+                      "for a newer ffpro-plus release.")
     card.game_name = game
     return card
 
@@ -573,7 +605,7 @@ def ask_factory() -> dict:
 
 
 def interactive() -> int:
-    say(f"ffpro-plus {VERSION}: Premium/LE post and magnet code for a Foo Fighters Pro 1.05.0 card image.\n"
+    say(f"ffpro-plus {VERSION}: Premium/LE post and magnet code for a Foo Fighters Pro {SUPPORTED} card image.\n"
         "Your image is only read; a new, patched image is written beside it.\n")
     say(IMAGE_HELP)
     src = ask_image()
@@ -620,7 +652,7 @@ def main(argv: list[str]) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="say what an image is and whether it can be patched")
     c.add_argument("image")
-    p = sub.add_parser("patch", help="write a patched copy of a stock 1.05.0 image")
+    p = sub.add_parser("patch", help=f"write a patched copy of a stock {SUPPORTED} image")
     p.add_argument("image")
     p.add_argument("output")
     p.add_argument("--post", type=yes_no, default=True, help="the Overdrive post on at start (default on)")

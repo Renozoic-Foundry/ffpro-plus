@@ -17,7 +17,7 @@ Insider Connected.
 - [Starting the app](#starting-the-app)
 - [Guided mode, step by step](#guided-mode-step-by-step)
   - [1. Your card image](#1-your-card-image)
-  - [2. Choose how the parts start](#2-choose-how-the-parts-start)
+  - [2. Choose your settings](#2-choose-your-settings)
   - [3. Create the patched image](#3-create-the-patched-image)
   - [4. Write a spare SD card](#4-write-a-spare-sd-card)
   - [Images you've patched before](#images-youve-patched-before)
@@ -30,7 +30,7 @@ Insider Connected.
 ## Before you start
 
 You need:
-- a Foo Fighters Pro running code **1.05.0**, with the post and/or the magnet fitted and wired;
+- a Foo Fighters Pro running code **1.05.0** or **1.06.0**, with the post and/or the magnet fitted and wired;
 - a Windows PC with about **35 GB free**: each card image is about 15.5 GB, and you'll have two (your card's, and the
   patched one);
 - a **USB SD card reader**;
@@ -49,128 +49,117 @@ The app asks first whether to restart as administrator:
 
 ![The start-up question: restart as administrator?](images/app/01-admin-prompt.png)
 
-Windows lets only administrators read and write SD cards, so choose **Yes** if you'll use the card reader, and
-confirm Windows' own question that follows. Choose **No** to work with image files only; the **Restart as
-administrator** button at the top of the window offers it again later.
+Choose **Yes** to read or write SD cards (Windows allows that only for administrators), and confirm Windows' own
+question that follows. Choose **No** to work with image files only; **Restart as administrator**, at the top right,
+offers it again later.
 
 The two buttons at the top right switch between **Guided** (step by step, for most people) and **Advanced**
 (everything on one page). The app remembers your choice.
 
-**Explanations everywhere:** rest the mouse pointer on a button, an option or an ⓘ for a short explanation of what it
-does and what it needs.
+Rest the mouse pointer on a button, an option or an ⓘ for a short explanation.
 
 ## Guided mode, step by step
 
-The bar under the title shows where you are: **Card image › Options › Patched image › Write card**. A ✓ marks the
-steps you've done.
+The bar under the title shows the four steps: **Image › Settings › Patch › Write**. A ✓ marks the ones you've done.
 
 ### 1. Your card image
 
-![The first page: read the machine's SD card, or use an image on this computer](images/app/02-start.png)
+![Where's your game? On the machine's SD card, or in an image on this computer](images/app/02-start.png)
 
-ffpro-plus doesn't change your card directly. It works on an **image**: a copy of the whole card, saved as one file.
+ffpro-plus works on an **image**: a copy of the whole SD card, saved as one file.
 
-- **Read my machine's SD card**: makes the image from your card. Use this the first time. Your own card holds your
-  settings, audits and high scores, and they all carry over. Needs administrator rights.
-- **Use an image on this computer**: pick an image you made before (`.img` or `.raw`), with this app or with Win32
-  Disk Imager. You can also drop an image onto the exe's icon to open it.
+- **On my machine's SD card → Read the card...**: use this the first time. Your own card holds your settings, audits
+  and high scores, and they all carry over. Needs administrator rights.
+- **In an image on this computer → Choose an image...**: an image you made before (`.img` or `.raw`), with this app or
+  with Win32 Disk Imager. You can also drop an image onto the exe's icon.
 
-**Reading the card.** Turn the machine off, take the SD card out of the board in the backbox, and put it in your card
-reader. Choose it in the list, check where the image will be saved, and press **Read the card**:
+To read the card, turn the machine off, take out its SD card and put it in your card reader. Choose it in the list
+and press **Read the card**:
 
-![Read your machine's SD card: the steps, the card list and where the image goes](images/app/03-read.png)
+![Read your SD card](images/app/03-read.png)
 
-Only SD cards in a reader are listed, never the disk Windows is on. A USB stick looks the same as a card to Windows,
-so check the name and size before you go on. Plugged in a reader after starting the app? Press **Refresh**.
+Only SD cards are listed, never the disk Windows is on. A USB stick looks like a card to Windows, so check the name
+and size. Plugged the reader in after starting the app? Press **Refresh**.
 
-![Reading the card, with progress and time left](images/app/04-reading.png)
+![Reading the card](images/app/04-reading.png)
 
-The card is only read, never changed. The app reads it twice, to make sure the image is a perfect copy. This takes
-about 5 to 15 minutes, depending on the reader. **Cancel** stops it and deletes the unfinished image.
+The card is only read, never changed. It's read twice, to make sure the copy is perfect: 5 to 15 minutes.
 
-The app then checks the image. A stock Foo Fighters Pro 1.05.0 image goes on to the options. Other images are
-covered under [Images you've patched before](#images-youve-patched-before) and
-[Problems and messages](#problems-and-messages).
+The app then checks the image. A stock Foo Fighters Pro 1.05.0 or 1.06.0 image goes on to the settings. For other images, see
+[Images you've patched before](#images-youve-patched-before) and [Problems and messages](#problems-and-messages).
 
-### 2. Choose how the parts start
+### 2. Choose your settings
 
-![Choose how the parts start: post, magnet, extra ball save](images/app/05-options.png)
+![Choose your settings: post, magnet, extra ball save](images/app/05-options.png)
 
-The code for **both** parts always goes onto the card. These options only choose how the card **starts**: the
-"factory settings" that **RESET FACTORY SETTINGS** in the service menu goes back to. You can change all of them
-later, on the machine.
+The code for **both** parts always goes onto the card. These settings only choose how the card **starts**, and what
+**RESET FACTORY SETTINGS** in the service menu goes back to. You can change them all later, on the machine.
 
-| Option | What it does |
+| Setting | What it does |
 |---|---|
-| **Overdrive post** | When it's on, an Overdrive save at the left outlane raises the post to send the ball back into play, as on the Premium/LE, instead of serving a new ball the way the Pro does. Needs the post assembly fitted and wired. |
-| **Overlord magnet** | The magnet at the Overlord grabs the ball during Overlord play, as on the Premium/LE. Needs the magnet fitted and wired. |
-| **Extra ball save after the post saves a ball** | A ball save for this many seconds after the post comes up, so a ball that drains straight away comes back. 0 = none, as on the Premium/LE. |
-| **...in multiball too** | Also give that ball save during multiball. Off on the Premium/LE. |
-| **Use the Premium/LE's settings** | Sets everything as Stern sets it on a new Premium/LE: post on, magnet on, no extra ball save. |
+| **Overdrive post** | An Overdrive save at the left outlane raises the post to send the ball back into play, instead of serving a new ball. Needs the post fitted and wired. |
+| **Overlord magnet** | The magnet grabs the ball during Overlord play. Needs the magnet fitted and wired. |
+| **Extra ball save after a post save** | A ball save for this many seconds after the post comes up. 0 = none, as on the Premium/LE. |
+| **...in multiball too** | Also give that ball save in multiball. Off on the Premium/LE. |
+| **Premium/LE settings** | Post on, magnet on, no extra ball save: as Stern sets a Premium/LE. |
 
-Only fitted one of the parts so far? Switch the other one **off**: it can be switched on in the service menu once
-it's fitted. Every ⓘ explains its option:
+Only fitted one part so far? Switch the other **off**, and switch it on in the service menu once it's fitted. Rest
+the pointer on an ⓘ for an explanation:
 
 ![An explanation shown for the Overdrive post](images/app/06-tooltip.png)
 
-The line under the options sums up how the card will start. Below it are the new image's name (beside your image,
-unless you press **Change...**) and whether there's room for it.
+**Save as** is the new image's name, beside your image unless you press **Change...**. If there isn't room for it,
+the app says so here.
 
 ### 3. Create the patched image
 
 Press **Create the patched image**:
 
-![Creating the patched image, with progress](images/app/07-creating.png)
+![Creating the patched image](images/app/07-creating.png)
 
-The app copies your image, makes the changes on the copy, reads them back, and checks the rest of the copy against
-your image. Your image is only read. This takes a few minutes. **Cancel** stops it and deletes the unfinished copy.
+The app copies your image, changes the copy, and checks it against your image. Your image is only read. **Cancel**
+stops it and deletes the unfinished copy.
 
-![Your patched image is ready: created and checked](images/app/08-patched.png)
+![Patched image ready](images/app/08-patched.png)
 
-Press **Write it to an SD card** to go on, or **Finish without writing** to write it another time (open it again
-later with **Use an image on this computer**).
+Press **Write it to an SD card**, or **Finish without writing** to write it another time (open it later with
+**Choose an image...**).
 
 ### 4. Write a spare SD card
 
-![Write the image to a spare SD card: the steps and the card list](images/app/09-write.png)
+![Write a spare SD card](images/app/09-write.png)
 
-1. Take your **original** card out of the reader and keep it safe. It's your way back to the stock game.
-2. Put a **spare** card of 16 GB or more in the reader. Everything on it will be replaced.
-3. Press **Refresh**, choose the card, and press **Write the card**.
+1. Take your **original** card out and keep it safe: it's your way back to the stock game.
+2. Put a **spare** card of 16 GB or more in the reader, press **Refresh**, choose it, and press **Write the card**.
 
-The app shows exactly what it's about to do, and asks you to confirm:
+The app shows what it's about to do and asks you to confirm:
 
 ![Confirm: write this image onto this card?](images/app/10-confirm.png)
 
-Check the card's name and size, and what it holds now: a new or spare card shows as blank or "another kind of disk",
-while your machine's original card shows as a Foo Fighters Pro card. Not sure it's the right one? Choose **No**:
-nothing is changed.
+Check the card's name and size, and what it holds now: a spare card shows as blank or "another kind of disk", while
+your original card shows as a Foo Fighters Pro card. Not sure? Choose **No**: nothing is changed.
 
-![Writing the card, with progress](images/app/11-writing.png)
+![Writing the card](images/app/11-writing.png)
 
-The app writes the image, then reads the whole card back and compares it with the image. This takes about 15 to 30
-minutes. Leave the card in the reader until it's done.
+The app writes the image, then reads the whole card back to check it: 15 to 30 minutes. Leave the card in the reader.
 
-![All done: the card is written and checked, with the next steps](images/app/12-done.png)
+![All done: card written and checked](images/app/12-done.png)
 
-**When Windows offers to format the card, choose Cancel.** Windows can't read the machine's Linux partitions and
-calls them unformatted; formatting would wipe them. Then eject the card in Windows and see
-[On the machine](#on-the-machine).
+**If Windows offers to format the card, choose Cancel.** Windows can't read the machine's partitions; formatting
+would wipe them. Then see [On the machine](#on-the-machine).
 
 ### Images you've patched before
 
-Open a patched image and the app tells you what it holds.
+**Made with this version**: it's ready. **Write it to an SD card**, or **Change settings...** to make a copy that
+starts differently.
 
-**Made with this version**: it's ready to write. **Write it to an SD card**, or **Change its factory settings...** to
-make a copy that starts differently:
+![Ready to write: up to date](images/app/13-current.png)
 
-![This image already has ffpro-plus 0.3.0: up to date](images/app/13-current.png)
+**Made with an older version**: **Update it...** makes an updated copy with the current code and the settings you
+choose. Your settings, audits and high scores carry over. This is also how to move a card you've been playing to a
+new release: read the card, update the image, write a spare card.
 
-**Made with an older version**: **Update it...** makes an updated copy, with the current code and the factory
-settings you choose. The card's settings, audits and high scores carry over. This is also how to move a card you've
-been playing to a new release: read the card in your machine, update the image, and write a spare card.
-
-![This image has an older ffpro-plus: update it](images/app/14-old.png)
+![This image needs an update](images/app/14-old.png)
 
 ## Advanced mode
 
@@ -181,7 +170,7 @@ Advanced shows everything on one page, to use in any order:
 - **SD card**: choose a card, then **Read card to an image...** (saves the card as an image, and opens it below) or
   **Write an image to the card...** (asks which image, then confirms as in Guided mode).
 - **1. Card image**: the image to work on. **Browse...** to choose one. The line below says what it is.
-- **2. Factory settings**: how the new card starts, as in [Guided mode](#2-choose-how-the-parts-start). For a patched
+- **2. Factory settings**: how the new card starts, as in [Guided mode](#2-choose-your-settings). For a patched
   image, they start as that image's.
 - **3. New image**: the name of the new image, and whether there's room for it.
 - The buttons below depend on the image:
@@ -228,13 +217,14 @@ The rows that switch the parts on and off, and the other settings, are listed in
 
 | You see | What to do |
 |---|---|
-| **Read the card...** is greyed out, or "needs administrator rights" | Press **Restart as administrator** at the top, and say Yes to Windows' question. |
+| **Read the card...** is greyed out, or "needs administrator rights" | Press **Restart as administrator** at the top right, and say Yes to Windows' question. |
 | Your card isn't in the list | Check that it's pushed fully into the reader, and press **Refresh**. A disk that isn't offered (the one Windows is on, a big hard disk) is counted in the note below the list. |
 | "Windows is using the card" | Close any File Explorer window, or other program, showing the card, then try again. |
 | "the card is write-protected" | Slide the little lock switch on the side of the card up, away from LOCK, and put the card back. |
 | "the card read differently twice" | Try another card reader or USB port: the reader, the card or the cable isn't reading reliably. |
 | "this image needs a card of at least ... GB" | Use a bigger spare card: some "16 GB" cards are a little smaller than others. |
-| "not a Foo Fighters Pro 1.05.0 card" | ffpro-plus works only on the Foo Fighters **Pro** with code **1.05.0**. Update the machine to 1.05.0 with Stern's own update first. |
+| "not a Foo Fighters Pro 1.05.0 or 1.06.0 card" | ffpro-plus works only on the Foo Fighters **Pro** with code **1.05.0** or **1.06.0**. If the machine has newer code from Stern, look for a newer ffpro-plus release. |
+| "...is not one this release knows" | The card has game code this release doesn't support yet. See "When Stern releases new game code" in the README. |
 | "...exists already: choose a new name" | Nothing is ever overwritten. Choose another name with **Change...** or **Save as...**. |
 | Not enough free space | Free some space, or save the new image on another drive with **Change...** or **Save as...**. |
 | A write was cancelled or failed, and "the card was left blank" | The card was blanked on purpose, so it can't start a machine half-written. Write it again. |

@@ -131,19 +131,23 @@ app from the source tree: `py gui\ffpro_plus_gui.py` (`pip install sv-ttk` for t
 ## Supporting another game version
 
 Each Stern release is a new program, so each needs its own addresses, and the runtime and patcher must recognise it.
-Briefly:
+The library holds one table per build and picks it by the program's build id at start-up, so a new version is added
+alongside the old ones:
 1. Add the program's SHA-256 to `KNOWN_GAMES` in `patcher/ffpro_plus.py`.
-2. Add its build id and each site's address and CRC-32 to `runtime/game.h`. The CRC-32 (as Python's `zlib.crc32`)
-   covers the 8 bytes at the site.
-3. Show in the pull request how each address was found and how the result was tested.
-
-Supporting more than one version at once means choosing the table by build id at start-up. Please open an issue
-before starting on that.
+2. Copy the newest file in `runtime/games/` to a new one for the new build, add it to `GAMES[]` in
+   `runtime/games.c`, and fill in its build id and every value: each hook site's address and CRC-32 (as Python's
+   `zlib.crc32` of the 8 bytes at the site), the return points, the game routines, the data addresses, the event,
+   effect, process and message numbers, and the magnet light-show ids. `runtime/game.h` lists what each one is.
+3. Check that the new program's system partition (Stern's start-up script) is one the patcher knows
+   (`STOCK_SCRIPT_SHA256`).
+4. Run the tests: `tests/test_runtime.py` runs its safety tests once per table.
+5. Show in the pull request how each value was found (the comment at the top of `runtime/games/pro_106.h` is an
+   example) and how the result was tested.
 
 ## Rules for the runtime code
 
 - **Safety:**
-  - The library acts only in the exact program it knows, by build id.
+  - The library acts only in the exact programs it knows, by build id, and uses only that build's table.
   - Every hook checks the CRC-32 of its site first.
   - Changes that only make sense together check every site with `hook_check()` before hooking any of them.
 - **Coils:** the library drives only outputs the Pro leaves unused, checks they are spare at the first game tick, and

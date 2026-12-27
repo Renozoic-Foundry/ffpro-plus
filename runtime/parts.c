@@ -1,7 +1,7 @@
-/* ffpro-plus runtime: the Premium/LE Overdrive post and Overlord magnet behaviour on a Pro 1.05.0.
+/* ffpro-plus runtime: the Premium/LE Overdrive post and Overlord magnet behaviour on a Pro (1.05.0, 1.06.0).
  *
  * What the Premium/LE does, and so what this does (found by reading the LE 1.05.0 and Pro 1.05.0 programs side by
- * side, and tested in an emulator and on a machine fitted with the LE parts):
+ * side, then the 1.06.0 ones against them, and tested in an emulator and on a machine fitted with the LE parts):
  *
  * OVERDRIVE POST. When the left outlane's Overdrive save is lit and a ball rolls down the left outlane, the Pro serves
  * a new ball (its "Overdrive save"). The LE instead fires the up-post under the outlane for 2 s and opens a 5 s window
@@ -14,7 +14,7 @@
  * OVERLORD MAGNET. The Pro's Overlord routines keep every light show and every pause of the LE's, minus the magnet
  * pulses. The LE starts magnet patterns at 20 places: 19 tied to a light show (each started from exactly one place in
  * both programs), 2 of those before their show, and 1 in the Overlord rule (three spots in its shot handler). While a
- * pattern runs, the LE's Overlord ignores hits (it waits for the pattern's process, 0x135, which the Pro still asks
+ * pattern runs, the LE's Overlord ignores hits (it waits for the pattern's process, LE_MAGNET_PROCESS, which the Pro still asks
  * about but never runs): without that, the magnet moving a captured ball counts as more hits.
  * SPDX-License-Identifier: MIT */
 #include "ffpro.h"
@@ -121,11 +121,14 @@ static const struct step P5[] = { {0, 255, 300}, {25, 255, 128}, {15, 255, 128},
 static const struct { const struct step *s; u32 n; } PAT[8] = { [0] = { P0, 3 }, [5] = { P5, 5 }, [7] = { P5, 5 } };
 
 /* light show id -> the LE's pattern and its delay after the show starts */
-struct trig { u16 show, after_ticks; u8 pattern; };
-static const struct trig SHOWS[] = {
-    {0x86, 0, 5}, {0x87, 0, 5}, {0x8b, 0, 5}, {0x8c, 0, 5}, {0x8e, 0, 5}, {0x98, 0, 5}, {0x99, 0, 5}, {0x9b, 0, 5},
-    {0x9c, 0, 5}, {0x9d, 0, 5}, {0x7f, 103, 7}, {0x9a, 191, 5}, {0x8d, 128, 5},
-    {0x8f, 0, 5}, {0x8f, 35, 5}, {0x8f, 105, 5}, {0x82, 0, 5}, {0x82, 35, 5}, {0x82, 105, 5},
+struct trig { u16 after_ticks; u8 pattern; };          /* the show ids: G->magnet_shows, in this order */
+static const struct trig SHOWS[MAGNET_SHOWS] = {
+    /* 1.05.0's ids: 0x86, 0x87, 0x8b, 0x8c, 0x8e, 0x98, 0x99, 0x9b, 0x9c, 0x9d */
+    {0, 5}, {0, 5}, {0, 5}, {0, 5}, {0, 5}, {0, 5}, {0, 5}, {0, 5}, {0, 5}, {0, 5},
+    /* 0x7f, 0x9a, 0x8d */
+    {103, 7}, {191, 5}, {128, 5},
+    /* 0x8f three times, 0x82 three times */
+    {0, 5}, {35, 5}, {105, 5}, {0, 5}, {35, 5}, {105, 5},
 };
 
 static struct { u32 due; u8 pattern, used; u16 why; } waiting[8];
@@ -202,8 +205,8 @@ static int proc_exists_veto(u32 *regs)
 static int show_veto(u32 *regs)                        /* never refuses: the show starts as the game asked */
 {
     u32 i;
-    for (i = 0; i < sizeof SHOWS / sizeof SHOWS[0]; i++)
-        if (SHOWS[i].show == regs[0]) ask(SHOWS[i].pattern, SHOWS[i].after_ticks, regs[0]);
+    for (i = 0; i < MAGNET_SHOWS; i++)
+        if (G->magnet_shows[i] == regs[0]) ask(SHOWS[i].pattern, SHOWS[i].after_ticks, regs[0]);
     return 0;
 }
 

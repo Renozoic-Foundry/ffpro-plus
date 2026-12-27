@@ -1,9 +1,10 @@
 """Safety tests for the runtime library (payload/ffpro-plus.so), run under qemu-arm. No Stern files needed.
 
 A stand-in program (tests/runtime/stand_in.c) maps memory where the game's code would be, loads the library and
-reports every word that changed. The library must change nothing unless it is in the game's exact build AND each
-place it hooks holds the bytes recorded for it. The last test makes stand-in sites that pass the library's checks
-(their CRC-32 is forged to the recorded value) to show the test does see a hook when one is made.
+reports every word that changed. The library must change nothing unless it is in one of the game builds it knows
+(the tables in runtime/games/) AND each place it hooks holds the bytes recorded for it in THAT build's table. Every test runs once
+per known build. The control tests make stand-in sites that pass the library's checks (their CRC-32 is forged to the
+recorded value) to show the test does see a hook when one is made.
 
 Needs (Linux, or WSL on Windows): arm-linux-gnueabihf-gcc and its C library (Debian/Ubuntu: gcc-arm-linux-gnueabihf)
 and qemu-arm or qemu-arm-static (qemu-user or qemu-user-static). Skipped when they are missing.
@@ -21,7 +22,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LIBRARY = os.path.join(ROOT, "payload", "ffpro-plus.so")
-GAME_H = os.path.join(ROOT, "runtime", "game.h")
+GAMES_DIR = os.path.join(ROOT, "runtime", "games")
 STAND_IN = os.path.join(HERE, "runtime", "stand_in.c")
 CC = shutil.which("arm-linux-gnueabihf-gcc")
 QEMU = shutil.which("qemu-arm") or shutil.which("qemu-arm-static")
@@ -30,13 +31,23 @@ READY = bool(CC and QEMU and os.path.isdir(os.path.join(ARM_ROOT, "lib")) and os
 LDR_PC = 0xe51ff004                                   # what a hook puts in a site's first word
 
 
-def game_h():
-    text = open(GAME_H, encoding="utf-8").read()
-    build_id = bytes(int(h, 16) for h in re.search(r'GAME_BUILD_ID\s+"((?:\\x[0-9a-fA-F]{2})+)"', text)
-                     .group(1).split("\\x")[1:])
-    sites = {m.group(1): (int(m.group(2), 16), int(m.group(3), 16))
-             for m in re.finditer(r"#define SITE_(\w+)\s+(0x[0-9a-fA-F]+)u,\s*(0x[0-9a-fA-F]+)u", text)}
-    return build_id, sites
+def known_builds():
+    """(name, build id, {SITE: (address, crc)}) for each table in runtime/games/."""
+    out = []
+    for fn in sorted(os.listdir(GAMES_DIR)):
+        if not fn.endswith(".h"):
+            continue
+        text = open(os.path.join(GAMES_DIR, fn), encoding="utf-8").read()
+        name = re.search(r'\.name\s*=\s*"([^"]+)"', text).group(1)
+        build_id = bytes(int(h, 16) for h in re.search(r'\.build_id\s*=\s*"((?:\\x[0-9a-fA-F]{2})+)"', text)
+                         .group(1).split("\\x")[1:])
+        sites = {m.group(1).upper(): (int(m.group(2), 16), int(m.group(3), 16))
+                 for m in re.finditer(r"\.(\w+)\s*=\s*\{\s*(0x[0-9a-fA-F]+)u,\s*(0x[0-9a-fA-F]+)u\s*\}", text)}
+        out.append((name, build_id, sites))
+    return out
+
+
+BUILDS = known_builds()
 
 
 def movable(w):
@@ -90,12 +101,31 @@ def solve(rows):
     return x
 
 
-@unittest.skipUnless(READY, "needs arm-linux-gnueabihf-gcc, its C library, qemu-arm and payload/ffpro-plus.so")
-class RuntimeSafetyTest(unittest.TestCase):
+class TablesTest(unittest.TestCase):
+    """The tables themselves (no qemu needed)."""
+
+    def test_every_build_has_the_same_sites_and_distinct_ids(self):
+        self.assertGreaterEqual(len(BUILDS), 2)
+        names = set(BUILDS[0][2])
+        self.assertEqual(len(names), 20)
+        for name, build_id, sites in BUILDS:
+            with self.subTest(build=name):
+                self.assertEqual(set(sites), names)
+                self.assertEqual(len(build_id), 20)
+                for site, (addr, crc) in sites.items():
+                    self.assertTrue(0x80000 <= addr < 0x700000 - 8 and addr % 4 == 0, site)
+        self.assertEqual(len({b for _, b, _ in BUILDS}), len(BUILDS))
+
+
+class RuntimeSafety:
+    """Run for each known build (the subclasses below set BUILD)."""
+    BUILD = None
+
     @classmethod
     def setUpClass(cls):
         cls.d = tempfile.mkdtemp()
-        cls.build_id, cls.sites = game_h()
+        cls.name, cls.build_id, cls.sites = cls.BUILD
+        cls.others = [b for b in BUILDS if b[1] != cls.build_id]
         other = bytes(b ^ 0xff for b in cls.build_id)
         cls.game = cls.compile("stand_in_game", cls.build_id)
         cls.other = cls.compile("stand_in_other", other)
@@ -183,6 +213,20 @@ class RuntimeSafetyTest(unittest.TestCase):
             self.assertEqual(first, LDR_PC)
         self.assertIn("kept off Insider Connected", log)
         self.assertIn("tick: NOT HOOKED", log)
+        self.assertIn(f"in {self.name}", log)
+
+    def test_another_builds_sites_are_left_alone(self):
+        """In this build, sites that pass the checks of ANOTHER known build's table (at its addresses) change nothing:
+        a table is only ever used for its own build."""
+        for name, _, sites in self.others:
+            mine = {a for a, _ in self.sites.values()}
+            theirs = [(sites[n][0], forge(sites[n][1])) for n in ("AGENT_HEADER", "AGENT_BEGIN")
+                      if sites[n][0] not in mine]
+            with self.subTest(other=name):
+                self.assertTrue(theirs)
+                changed, log = self.run_stand_in(self.game, theirs)
+                self.assertEqual(changed, [], log)
+                self.assertIn("NOTHING is hooked", log)
 
     # Sites of the Insider gate, the tick, the post and the magnet, all made to pass the library's checks.
     MODE_SITES = ("AGENT_HEADER", "AGENT_BEGIN", "TICK", "GETTER", "SHOW_START")
@@ -235,6 +279,14 @@ class RuntimeSafetyTest(unittest.TestCase):
                 changed, log = self.run_stand_in(self.game, (), old, "post_on 0\nmagnet_on 1\ncomp_secs 3\ncomp_mball 1\n")
                 self.assertIn("the card's factory settings are new: the factory settings apply from this start-up", log)
                 self.assertIn("stock Pro mode ON", log)
+
+
+for _name, _bid, _sites in BUILDS:
+    _cls = f"RuntimeSafetyTest_{re.sub(r'[^0-9A-Za-z]+', '_', _name.split()[-1])}"
+    globals()[_cls] = unittest.skipUnless(READY, "needs arm-linux-gnueabihf-gcc, its C library, qemu-arm and "
+                                                 "payload/ffpro-plus.so")(
+        type(_cls, (RuntimeSafety, unittest.TestCase), {"BUILD": (_name, _bid, _sites)}))
+del _name, _bid, _sites, _cls
 
 
 if __name__ == "__main__":

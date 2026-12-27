@@ -133,7 +133,12 @@ class AppTest(unittest.TestCase):
         g.magnet_on.set(False)
         g.secs.set("3")
         g.options_changed()
-        self.assertIn("magnet off", g.summary.cget("text"))
+        self.assertEqual(g.summary.cget("text"), "")                  # nothing wrong, nothing said
+        g.secs.set("99")
+        g.options_changed()
+        self.assertIn("0 to 15", g.summary.cget("text"))
+        g.secs.set("3")
+        g.options_changed()
         g.create()
         self.guided_at("patched")
         info = ffpro_plus.image_info(g.output)

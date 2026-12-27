@@ -14,7 +14,7 @@
  * Each row's factory value (RESET FACTORY SETTINGS, and the value a new patch starts with) is this card's own, chosen
  * when it was patched (main.c).
  *
- * How the game keeps its adjustments (read from the Pro 1.05.0 program): a fixed table of 44-byte records, one per
+ * How the game keeps its adjustments (read from the Pro 1.05.0 program; the same in 1.06.0): a fixed table of 44-byte records, one per
  * adjustment number, a count, and the values in its non-volatile memory, saved to the card as a map keyed by each
  * caption. If that table or its count changed, the game would rebuild and migrate the operator's whole map at the next
  * start, and a mistake there stops the game at boot. So this file changes NONE of it: not the table, not either copy

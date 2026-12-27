@@ -221,7 +221,7 @@ class CardJobTest(unittest.TestCase):
         dev = sdcard.FileDevice(other)
         r = sdcard.read_card(dev, out, opener=sdcard.FileDevice)
         dev.close()
-        self.assertIn("not a Foo Fighters Pro 1.05.0 card", r["card"])
+        self.assertIn("not a Foo Fighters Pro 1.05.0 or 1.06.0 card", r["card"])
         self.assertEqual(os.path.getsize(out), 3 << 20)
 
 

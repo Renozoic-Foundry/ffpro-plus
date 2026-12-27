@@ -1,8 +1,8 @@
 /* ffpro-plus runtime: start-up, settings, the tick and the game's events.
  *
  * Loaded into the game process only (the patched start-up script sets LD_PRELOAD on the game's command). Even so it
- * first proves it is in Foo Fighters Pro 1.05.0: the running program's GNU build id must be the one in game.h. In any
- * other process or build it does nothing at all, not even open its log.
+ * first proves it is in a Foo Fighters Pro build it knows: the running program's GNU build id must be one in games/
+ * (game.h). In any other process or build it does nothing at all, not even open its log.
  *
  * Settings. The post and magnet code are always installed; what the owner chose when patching is this card's FACTORY
  * settings (CFG_PATH, written by the patcher: post_on, magnet_on, comp_secs, comp_mball). The operator's current values
@@ -50,7 +50,7 @@ static int our_program(void)
             u32 nsz = *(const u32 *)(h + o), dsz = *(const u32 *)(h + o + 4), type = *(const u32 *)(h + o + 8);
             u32 desc = o + 12 + ((nsz + 3) & ~3u);
             if (type == 3 && nsz == 4 && !memcmp(h + o + 12, "GNU", 4) && dsz == 20 && desc + 20 <= off + sz)
-                return !memcmp(h + desc, GAME_BUILD_ID, 20);
+                return game_select(h + desc);
             o = desc + ((dsz + 3) & ~3u);
         }
     }
